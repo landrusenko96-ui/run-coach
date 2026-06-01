@@ -1,5 +1,29 @@
 # Decisions
 
+## 2026-05-31 — Requested Goal Override Uses Traceable Guardrails
+
+Decision:
+Add response-level decision tracing for goal adjustment and allow users to keep
+the requested target when no hard safety block applies.
+
+Reason:
+Low confidence means uncertainty, not automatic pessimism. A runner with
+meaningful history should be able to generate the most aggressive defensible
+plan for the requested target, while the app still shows why the goal is weak,
+uses bridge/current-fitness paces early, and preserves safety caps.
+
+Status:
+No migration is required. The trace is returned in the generation response and
+shown in the Plan UI when a goal-adjustment confirmation is needed. It is not
+persisted as a new `training_plans` column.
+
+Implementation rule:
+Previous same-distance race history may cap unexplained current-estimate
+pessimism, but it is not current proof of fitness. Requested-goal override is
+blocked only for hard conditions such as current/serious injury, fewer than
+three run days, very low marathon base, invalid dates, unsupported distance, or
+extreme targets beyond the configured threshold without historical context.
+
 ## 2026-05-31 — Goal Readiness Guides Construction But Safety Wins
 
 Decision:
@@ -14,8 +38,8 @@ work, race-pace exposure, frequency, terrain specificity, and taper readiness.
 
 Status:
 A local migration adds nullable `training_plans.goal_readiness_summary` JSONB
-metadata with an object-or-null check constraint. It has not been applied
-remotely in this turn.
+metadata with an object-or-null check constraint. It was applied remotely on
+2026-05-31.
 
 Implementation rule:
 The readiness pass may upgrade existing run drafts only before the existing

@@ -34,6 +34,7 @@ import type {
   GarminBulkPublishWorkoutsResponse,
   GarminPlanDeleteCleanupMode,
   GenerateTrainingPlanApiResponse,
+  PlanGenerationGoalOverrideAction,
   PlanGoalAdjustmentSuggestion,
   PlannedWorkout,
   PlanGenerationHistorySummary,
@@ -697,14 +698,22 @@ function GoalAdjustmentConfirmationCard({
   isBusy,
   canGeneratePlan,
   onConfirm,
-  onCancel,
+  onKeepRequested,
 }: {
   suggestion: PlanGoalAdjustmentSuggestion;
   isBusy: boolean;
   canGeneratePlan: boolean;
   onConfirm: () => void;
-  onCancel: () => void;
+  onKeepRequested: () => void;
 }) {
+  const trace = suggestion.decisionTrace;
+  const estimate = trace.selected_fitness_estimate;
+  const feasibility = trace.goal_feasibility;
+  const anchorCandidateCount = trace.fitness_anchor_candidates.length;
+  const selectedAnchor = trace.fitness_anchor_candidates.find(
+    (candidate) => candidate.selected,
+  );
+
   return (
     <section className="rounded-md border border-amber-200 bg-amber-50 p-6 text-sm text-amber-950">
       <h2 className="text-base font-medium">Goal needs adjustment</h2>
@@ -732,6 +741,71 @@ function GoalAdjustmentConfirmationCard({
         </div>
       </dl>
 
+      <details className="mt-4 rounded-md border border-amber-200 bg-white/70 p-3">
+        <summary className="cursor-pointer font-medium">
+          Why the app suggested this
+        </summary>
+        <dl className="mt-3 grid gap-3 md:grid-cols-3">
+          <div>
+            <dt className="font-medium">Six-week base</dt>
+            <dd>
+              {trace.six_week_load.avg_km_6w} km/week,{" "}
+              {trace.six_week_load.runs_per_week_6w} runs/week, longest run{" "}
+              {trace.six_week_load.longest_run_6w} km
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Fitness anchor</dt>
+            <dd>
+              {selectedAnchor
+                ? `${formatLabel(selectedAnchor.classification)} on ${selectedAnchor.workout_date}`
+                : "No max-effort anchor selected"}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Historical context</dt>
+            <dd>
+              {trace.historical_capability
+                ? `${formatFinishTime(trace.historical_capability.finish_time_sec)} ${
+                    trace.historical_capability.applied_as_cap
+                      ? "used as capability context"
+                      : "not used as a cap"
+                  }`
+                : "No parseable same-distance result"}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Estimate formula</dt>
+            <dd>
+              Threshold {formatPace(estimate.estimated_threshold_pace_sec_per_km)}
+              {" "}x marathon/load penalties ={" "}
+              {formatPace(estimate.current_race_pace_sec_per_km)}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Required improvement</dt>
+            <dd>
+              {feasibility.required_improvement_pct ?? 0}% from current estimate
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Anchor audit</dt>
+            <dd>{anchorCandidateCount} recent run candidates inspected</dd>
+          </div>
+        </dl>
+        {feasibility.previous_marathon_ignored_reason ? (
+          <p className="mt-3">
+            Historical result note: {feasibility.previous_marathon_ignored_reason}
+          </p>
+        ) : null}
+        {suggestion.keepRequestedGoalBlockReason ? (
+          <p className="mt-3 font-medium">
+            Requested-goal override is blocked:{" "}
+            {suggestion.keepRequestedGoalBlockReason}
+          </p>
+        ) : null}
+      </details>
+
       <div className="mt-4 flex flex-wrap gap-3">
         <button
           className="rounded-md bg-amber-900 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-amber-300"
@@ -743,8 +817,8 @@ function GoalAdjustmentConfirmationCard({
         </button>
         <button
           className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-900 disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={isBusy}
-          onClick={onCancel}
+          disabled={isBusy || !suggestion.keepRequestedGoalAllowed}
+          onClick={onKeepRequested}
           type="button"
         >
           Keep requested goal
@@ -1210,6 +1284,7 @@ export function TrainingPlanPanel() {
     replaceActivePlan: boolean;
     historyMode: "auto" | "manual";
     acceptSuggestedRealisticGoal: boolean;
+    goalOverrideAction?: PlanGenerationGoalOverrideAction;
   }): Promise<GenerateTrainingPlanApiResponse> {
     const response = await fetch("/api/training-plans/generate", {
       method: "POST",
@@ -1222,6 +1297,9 @@ export function TrainingPlanPanel() {
         startDate: planStartDateInput,
         historyMode: input.historyMode,
         acceptSuggestedRealisticGoal: input.acceptSuggestedRealisticGoal,
+        goalOverrideAction:
+          input.goalOverrideAction ??
+          (input.acceptSuggestedRealisticGoal ? "use_suggested" : "none"),
       }),
     });
     const result = (await response.json()) as GenerateTrainingPlanApiResponse;
@@ -1233,6 +1311,8 @@ export function TrainingPlanPanel() {
     replaceActivePlan: boolean,
     historyMode: "auto" | "manual" = "auto",
     acceptSuggestedRealisticGoal = false,
+    goalOverrideAction: PlanGenerationGoalOverrideAction =
+      acceptSuggestedRealisticGoal ? "use_suggested" : "none",
   ) {
     const activeRaceGoal = plansState.raceGoal;
 
@@ -1272,6 +1352,7 @@ export function TrainingPlanPanel() {
         replaceActivePlan,
         historyMode,
         acceptSuggestedRealisticGoal,
+        goalOverrideAction,
       });
     } catch (error) {
       setStatus("error");
@@ -1920,11 +2001,6 @@ export function TrainingPlanPanel() {
         <GoalAdjustmentConfirmationCard
           canGeneratePlan={canGeneratePlan}
           isBusy={isBusy}
-          onCancel={() => {
-            setGoalAdjustmentSuggestion(null);
-            setPendingGoalAdjustmentRequest(null);
-            setMessage("No plan was generated with the unsupported target.");
-          }}
           onConfirm={() => {
             const pendingRequest = pendingGoalAdjustmentRequest ?? {
               replaceActivePlan: Boolean(activePlan),
@@ -1937,6 +2013,22 @@ export function TrainingPlanPanel() {
               pendingRequest.replaceActivePlan,
               pendingRequest.historyMode,
               true,
+              "use_suggested",
+            );
+          }}
+          onKeepRequested={() => {
+            const pendingRequest = pendingGoalAdjustmentRequest ?? {
+              replaceActivePlan: Boolean(activePlan),
+              historyMode: generationHistorySummary?.coverage === "manual"
+                ? "manual"
+                : "auto",
+            };
+
+            void handleGeneratePlan(
+              pendingRequest.replaceActivePlan,
+              pendingRequest.historyMode,
+              false,
+              "keep_requested",
             );
           }}
           suggestion={goalAdjustmentSuggestion}

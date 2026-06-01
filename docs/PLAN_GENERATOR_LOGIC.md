@@ -524,6 +524,19 @@ Current race pace estimate:
 - penalizes weak confidence;
 - penalizes poor/cautious durability.
 
+Historical race context:
+
+- previous marathon and half-marathon history fields are parsed for plausible
+  finish times;
+- a same-distance result is not treated as proof of current fitness;
+- when recent running coverage is adequate, injury/current decline signals are
+  absent, and recent volume is at least 20 km/week, a recent or undated
+  same-distance result can cap unexplained pessimism in the current estimate;
+- marathon history within about 18 months can cap the estimate around 10-15%
+  slower than the prior result depending on recent volume;
+- older history or history with clear decline signals remains visible in trace
+  output but does not cap current fitness.
+
 ## Goal Feasibility
 
 If no target time exists or the goal is finish-only, feasibility is
@@ -551,18 +564,47 @@ Not-credible target behavior:
 - it asks for confirmation;
 - it returns a suggested target;
 - the client does not send a trusted replacement time;
-- on confirmation, the server recomputes the suggestion and generates with it;
+- on "Generate with suggested goal", the server recomputes the suggestion and
+  generates with it;
+- on "Keep requested goal", the server keeps the saved target and generates the
+  most aggressive defensible plan unless a hard block applies;
 - the saved race goal row is not edited;
 - the generated plan records the adjusted target decision in assumptions and
   warnings.
 
 Suggested target caps:
 
-- weak confidence, low base, poor durability, injury signal, low consistency,
-  or low frequency cap the suggestion around the realistic edge;
-- stronger but not ideal evidence can suggest an ambitious edge;
-- high-confidence, well-supported evidence can suggest the edge of very
+- hard risk signals such as current/serious injury, very low base, incomplete
+  recent coverage, or fewer than three run days cap the suggestion around the
+  realistic edge;
+- weak confidence, low base, weak durability, low consistency, or low frequency
+  no longer automatically mean "bad"; they reduce certainty and add warnings;
+- relaxed mode suggests near the realistic edge;
+- moderate mode can suggest a realistic-to-ambitious edge;
+- aggressive mode can suggest an ambitious edge when no hard block exists;
+- very aggressive mode can suggest the upper ambitious range when no hard block
+  exists;
+- high-confidence, well-supported evidence can still suggest the edge of very
   ambitious.
+
+Requested-goal override hard blocks:
+
+- invalid or impossible race dates still fail before generation;
+- unsupported race distances remain unsupported;
+- current pain or serious recent injury blocks the override;
+- fewer than three available running days blocks the override;
+- marathon recent base below 15 km/week blocks the override;
+- targets requiring more than 25% improvement from the current estimate are
+  blocked unless supported by historical capability context.
+
+Adjustment trace output:
+
+- the adjustment response includes a decision trace with profile snapshot,
+  imported-history counts, six-week load metrics, anchor candidates and
+  rejection reasons, selected estimate formula, historical capability handling,
+  suggested cap, and keep-requested allow/block reason;
+- trace data is response/UI metadata only and is not stored in a new database
+  column.
 
 ## Goal Readiness Model
 
@@ -1132,8 +1174,8 @@ Weekly summaries include:
 - Missing max session durations are treated as uncapped.
 - Missing six-week history falls back to profile fields or conservative
   defaults.
-- Race-history text is weak supporting context only and is not treated as
-  current proof of fitness.
+- Race-history text is parsed as historical capability context where possible,
+  but it is not treated as current proof of fitness.
 - Strava data is useful evidence but not definitive proof of maximal ability.
 - Power evidence and saved power zones are supporting signals and optional
   workout guidance, not a replacement for pace-based export targets.

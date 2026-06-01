@@ -30,12 +30,15 @@ import type {
   GeneratedTrainingPlan,
   LoggedWorkout,
   PlanGenerationAerobicEfficiencySummary,
+  PlanGenerationDecisionTrace,
   PlanGenerationFeasibilityRating,
   PlanGenerationFitnessAnchorSummary,
   PlanGenerationFitnessConfidence,
+  PlanGenerationGoalOverrideAction,
   PlanGenerationGoalPaceStrategy,
   PlanGenerationGoalReadinessRating,
   PlanGenerationGoalReadinessSummary,
+  PlanGenerationHistoricalCapabilityTrace,
   PlanGenerationPeakSummary,
   PlanGenerationPhaseLabel,
   PlanGenerationPhaseSummary,
@@ -61,6 +64,7 @@ type PlanGeneratorOptions = {
   stravaActivityEvidence?: StravaActivityEvidence[];
   recentHistoryEvidenceWarnings?: string[];
   goalAdjustmentSuggestion?: PlanGoalAdjustmentSuggestion | null;
+  goalOverrideAction?: PlanGenerationGoalOverrideAction;
 };
 
 type PlanMode = "relaxed" | "moderate" | "aggressive" | "very_aggressive";
@@ -153,6 +157,7 @@ type DerivedMetrics = {
   easySecPerKm: number;
   thresholdSecPerKm: number;
   currentRacePaceSecPerKm: number;
+  currentRacePaceBreakdown: CurrentRacePaceBreakdown;
   goalRacePaceSecPerKm: number | null;
   bridgeRacePaceSecPerKm: number;
   feasibilityRating: GoalFeasibilityRating;
@@ -166,6 +171,31 @@ type DerivedMetrics = {
   peakLongRunKm: number;
 };
 
+type HistoricalRaceCapability = {
+  distance: RaceDistance;
+  sourceField: "previous_marathon_history" | "previous_half_marathon_history";
+  finishTimeSec: number;
+  year: number | null;
+  ageMonths: number | null;
+};
+
+type CurrentRacePaceBreakdown = {
+  baseMultiplier: number;
+  durabilityPenalty: number;
+  frequencyPenalty: number;
+  sourcePenalty: number;
+  shortAnchorPenalty: number;
+  longRunSharePenalty: number;
+  evidencePenalty: number;
+  durabilityEvidencePenalty: number;
+  rawCurrentRacePaceSecPerKm: number;
+  currentRacePaceSecPerKm: number;
+  historicalCapApplied: boolean;
+  historicalCapPaceSecPerKm: number | null;
+  historicalCapReason: string | null;
+  historicalCapabilityTrace: PlanGenerationHistoricalCapabilityTrace | null;
+};
+
 type NormalizedPlanInput = {
   profileId: string;
   raceGoalId: string;
@@ -174,6 +204,9 @@ type NormalizedPlanInput = {
   athlete: AthleteProfile;
   environment: EnvironmentProfile;
   history: RecentTrainingHistory;
+  historicalCapability: HistoricalRaceCapability | null;
+  goalOverrideAction: PlanGenerationGoalOverrideAction;
+  profileSnapshot: PlanGenerationDecisionTrace["profile_snapshot"];
   assumptions: string[];
   warnings: string[];
 };
@@ -304,6 +337,7 @@ export function generateTrainingPlan(
     stravaActivityEvidence: options.stravaActivityEvidence,
     recentHistoryEvidenceWarnings: options.recentHistoryEvidenceWarnings,
     goalAdjustmentSuggestion: options.goalAdjustmentSuggestion ?? null,
+    goalOverrideAction: options.goalOverrideAction ?? "none",
   });
   const derivedMetrics = deriveMetrics({
     input: normalizedInput,
@@ -402,6 +436,7 @@ export function evaluatePlanGoalAdjustment(
     stravaActivityEvidence: options.stravaActivityEvidence,
     recentHistoryEvidenceWarnings: options.recentHistoryEvidenceWarnings,
     goalAdjustmentSuggestion: null,
+    goalOverrideAction: "none",
   });
   const metrics = deriveMetrics({
     input: normalizedInput,
@@ -423,6 +458,7 @@ function normalizePlanInput(input: {
   stravaActivityEvidence?: StravaActivityEvidence[];
   recentHistoryEvidenceWarnings?: string[];
   goalAdjustmentSuggestion: PlanGoalAdjustmentSuggestion | null;
+  goalOverrideAction: PlanGenerationGoalOverrideAction;
 }): NormalizedPlanInput {
   const assumptions: string[] = [];
   const warnings: string[] = [];
@@ -455,6 +491,11 @@ function normalizePlanInput(input: {
     assumptions,
     warnings,
   );
+  const historicalCapability = getBestHistoricalRaceCapability({
+    runnerProfile: input.runnerProfile,
+    raceGoal: input.raceGoal,
+    startDate: input.startDate,
+  });
   let normalizedPlanMode = planMode;
 
   if (
@@ -482,6 +523,15 @@ function normalizePlanInput(input: {
     );
     warnings.push(
       "The saved Race Goal record was not edited; this generated plan uses the confirmed adjusted target in its generation metadata.",
+    );
+  }
+
+  if (input.goalOverrideAction === "keep_requested") {
+    assumptions.push(
+      "The requested target was kept after confirmation, so early race-pace decisions use bridge/current-fitness paces until the plan can safely support goal pace.",
+    );
+    warnings.push(
+      "Requested-goal override was accepted; goal feasibility and readiness constraints should be reviewed before treating goal pace as currently proven.",
     );
   }
 
@@ -516,6 +566,41 @@ function normalizePlanInput(input: {
       doubleRunWillingness: input.runnerProfile.double_run_willingness,
     },
     athlete,
+    historicalCapability,
+    goalOverrideAction: input.goalOverrideAction,
+    profileSnapshot: {
+      race_type: input.raceGoal.distance,
+      race_date: input.raceGoal.race_date,
+      requested_target_finish_time_sec: input.raceGoal.target_finish_time_sec,
+      selected_aggressiveness: input.runnerProfile.training_aggressiveness,
+      available_run_days: selectedRunningDays,
+      max_weekday_duration_min:
+        input.runnerProfile.maximum_weekday_session_duration_min,
+      max_weekend_duration_min:
+        input.runnerProfile.maximum_weekend_session_duration_min,
+      age: athlete.age,
+      sex: input.runnerProfile.sex,
+      height_cm: input.runnerProfile.height_cm,
+      weight_kg: input.runnerProfile.weight_kg,
+      saved_easy_pace_sec_per_km: input.runnerProfile.easy_pace_sec_per_km,
+      saved_threshold_pace_sec_per_km:
+        input.runnerProfile.threshold_pace_sec_per_km,
+      max_heart_rate: input.runnerProfile.max_heart_rate,
+      resting_heart_rate: input.runnerProfile.resting_heart_rate,
+      lactate_threshold_heart_rate:
+        input.runnerProfile.lactate_threshold_heart_rate,
+      has_hr_zones: Boolean(input.runnerProfile.user_hr_zones?.length),
+      has_power_zones: Boolean(input.runnerProfile.user_power_zones?.length),
+      vo2max: input.runnerProfile.vo2max,
+      current_pain_or_injury: input.runnerProfile.current_pain_or_injury,
+      serious_recent_injury: input.runnerProfile.serious_recent_injury,
+      previous_marathon_history_present: Boolean(
+        input.runnerProfile.previous_marathon_history?.trim(),
+      ),
+      previous_half_marathon_history_present: Boolean(
+        input.runnerProfile.previous_half_marathon_history?.trim(),
+      ),
+    },
     environment: {
       terrainAvailable,
       flatRoutesAvailable: terrainAvailable.includes("flat") || terrainAvailable.includes("track"),
@@ -562,6 +647,124 @@ function normalizePlanInput(input: {
     assumptions,
     warnings,
   };
+}
+
+function getBestHistoricalRaceCapability(input: {
+  runnerProfile: RunnerProfile;
+  raceGoal: RaceGoal;
+  startDate: Date;
+}): HistoricalRaceCapability | null {
+  const candidates = [
+    parseHistoricalRaceCapability({
+      text: input.runnerProfile.previous_marathon_history,
+      distance: "marathon",
+      sourceField: "previous_marathon_history",
+      startDate: input.startDate,
+    }),
+    parseHistoricalRaceCapability({
+      text: input.runnerProfile.previous_half_marathon_history,
+      distance: "half_marathon",
+      sourceField: "previous_half_marathon_history",
+      startDate: input.startDate,
+    }),
+  ].filter((candidate): candidate is HistoricalRaceCapability => candidate !== null);
+  const sameDistanceCandidates = candidates.filter(
+    (candidate) => candidate.distance === input.raceGoal.distance,
+  );
+  const relevantCandidates =
+    sameDistanceCandidates.length > 0 ? sameDistanceCandidates : candidates;
+
+  return relevantCandidates.reduce<HistoricalRaceCapability | null>(
+    (best, candidate) =>
+      best === null || candidate.finishTimeSec < best.finishTimeSec
+        ? candidate
+        : best,
+    null,
+  );
+}
+
+function parseHistoricalRaceCapability(input: {
+  text: string | null;
+  distance: RaceDistance;
+  sourceField: HistoricalRaceCapability["sourceField"];
+  startDate: Date;
+}): HistoricalRaceCapability | null {
+  const text = input.text?.trim();
+
+  if (!text) {
+    return null;
+  }
+
+  const finishTimeSec = getFastestPlausibleHistoricalFinishTimeSec(
+    text,
+    input.distance,
+  );
+
+  if (finishTimeSec === null) {
+    return null;
+  }
+
+  const year = getHistoricalRaceYear(text);
+  const ageMonths =
+    year !== null ? Math.max(0, (input.startDate.getFullYear() - year) * 12) : null;
+
+  return {
+    distance: input.distance,
+    sourceField: input.sourceField,
+    finishTimeSec,
+    year,
+    ageMonths,
+  };
+}
+
+function getFastestPlausibleHistoricalFinishTimeSec(
+  text: string,
+  distance: RaceDistance,
+): number | null {
+  const candidates: number[] = [];
+  const colonTimePattern = /\b([1-8]):([0-5]\d)(?::([0-5]\d))?\b/g;
+  const hourTextPattern =
+    /\b([1-8])\s*h(?:ours?)?\s*(\d{1,2})(?:\s*m(?:in(?:ute)?s?)?)?\s*(?:(\d{1,2})\s*s(?:ec(?:ond)?s?)?)?/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = colonTimePattern.exec(text)) !== null) {
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    const seconds = match[3] ? Number(match[3]) : 0;
+    candidates.push(hours * 3600 + minutes * 60 + seconds);
+  }
+
+  while ((match = hourTextPattern.exec(text)) !== null) {
+    const hours = Number(match[1]);
+    const minutes = match[2] ? Number(match[2]) : 0;
+    const seconds = match[3] ? Number(match[3]) : 0;
+    candidates.push(hours * 3600 + minutes * 60 + seconds);
+  }
+
+  const plausibleCandidates = candidates.filter((finishTimeSec) =>
+    isPlausibleHistoricalFinishTime(finishTimeSec, distance),
+  );
+
+  return plausibleCandidates.length > 0
+    ? Math.min(...plausibleCandidates)
+    : null;
+}
+
+function isPlausibleHistoricalFinishTime(
+  finishTimeSec: number,
+  distance: RaceDistance,
+): boolean {
+  if (distance === "marathon") {
+    return finishTimeSec >= 2 * 3600 && finishTimeSec <= 8 * 3600;
+  }
+
+  return finishTimeSec >= 3600 && finishTimeSec <= 5 * 3600;
+}
+
+function getHistoricalRaceYear(text: string): number | null {
+  const match = text.match(/\b(20\d{2}|19\d{2})\b/);
+
+  return match ? Number(match[1]) : null;
 }
 
 function getPlanMode(
@@ -726,14 +929,17 @@ function deriveMetrics(input: {
   const thresholdSecPerKm = getThresholdPace(input.input, easySecPerKm);
   const raceProjectionFitnessConfidence =
     getFitnessConfidenceBeforeAerobicEfficiency(input.input.history);
-  const currentRacePaceSecPerKm = getCurrentRacePace({
+  const currentRacePaceBreakdown = getCurrentRacePaceBreakdown({
     raceDistance: input.input.goal.raceType,
     thresholdSecPerKm,
     history: input.input.history,
     volumeCategory,
     frequencyCategory,
     fitnessConfidence: raceProjectionFitnessConfidence,
+    historicalCapability: input.input.historicalCapability,
   });
+  const currentRacePaceSecPerKm =
+    currentRacePaceBreakdown.currentRacePaceSecPerKm;
   const goalRacePaceSecPerKm = input.input.goal.targetFinishTimeSec
     ? Math.round(
         input.input.goal.targetFinishTimeSec /
@@ -824,6 +1030,7 @@ function deriveMetrics(input: {
     feasibilityRating,
     fitnessConfidence,
     currentRacePaceSecPerKm,
+    currentRacePaceBreakdown,
     goalRacePaceSecPerKm,
     bridgeRacePaceSecPerKm: getBridgeRacePace(
       currentRacePaceSecPerKm,
@@ -842,6 +1049,7 @@ function deriveMetrics(input: {
     easySecPerKm,
     thresholdSecPerKm,
     currentRacePaceSecPerKm,
+    currentRacePaceBreakdown,
     goalRacePaceSecPerKm,
     bridgeRacePaceSecPerKm: getBridgeRacePace(
       currentRacePaceSecPerKm,
@@ -893,14 +1101,15 @@ function getThresholdPace(
   return estimatedThresholdPace;
 }
 
-function getCurrentRacePace(input: {
+function getCurrentRacePaceBreakdown(input: {
   raceDistance: RaceDistance;
   thresholdSecPerKm: number;
   history: RecentTrainingHistory;
   volumeCategory: VolumeCategory;
   frequencyCategory: FrequencyCategory;
   fitnessConfidence: FitnessConfidence;
-}): number {
+  historicalCapability: HistoricalRaceCapability | null;
+}): CurrentRacePaceBreakdown {
   const baseMultiplier = input.raceDistance === "marathon" ? 1.18 : 1.08;
   const durabilityPenalty =
     input.raceDistance === "marathon"
@@ -930,8 +1139,7 @@ function getCurrentRacePace(input: {
       : input.history.durabilityTrend === "caution"
         ? 1.02
         : 1;
-
-  return Math.round(
+  const rawCurrentRacePaceSecPerKm = Math.round(
     input.thresholdSecPerKm *
       baseMultiplier *
       durabilityPenalty *
@@ -942,6 +1150,199 @@ function getCurrentRacePace(input: {
       evidencePenalty *
       durabilityEvidencePenalty,
   );
+  const historicalCap = getHistoricalCapabilityCurrentPaceCap({
+    raceDistance: input.raceDistance,
+    history: input.history,
+    historicalCapability: input.historicalCapability,
+    rawCurrentRacePaceSecPerKm,
+  });
+
+  return {
+    baseMultiplier,
+    durabilityPenalty,
+    frequencyPenalty,
+    sourcePenalty,
+    shortAnchorPenalty,
+    longRunSharePenalty,
+    evidencePenalty,
+    durabilityEvidencePenalty,
+    rawCurrentRacePaceSecPerKm,
+    currentRacePaceSecPerKm: historicalCap.applied
+      ? Math.min(rawCurrentRacePaceSecPerKm, historicalCap.capPaceSecPerKm ?? rawCurrentRacePaceSecPerKm)
+      : rawCurrentRacePaceSecPerKm,
+    historicalCapApplied: historicalCap.applied,
+    historicalCapPaceSecPerKm: historicalCap.capPaceSecPerKm,
+    historicalCapReason: historicalCap.reason,
+    historicalCapabilityTrace: historicalCap.trace,
+  };
+}
+
+function getHistoricalCapabilityCurrentPaceCap(input: {
+  raceDistance: RaceDistance;
+  history: RecentTrainingHistory;
+  historicalCapability: HistoricalRaceCapability | null;
+  rawCurrentRacePaceSecPerKm: number;
+}): {
+  applied: boolean;
+  capPaceSecPerKm: number | null;
+  reason: string | null;
+  trace: PlanGenerationHistoricalCapabilityTrace | null;
+} {
+  const capability = input.historicalCapability;
+
+  if (!capability) {
+    return {
+      applied: false,
+      capPaceSecPerKm: null,
+      reason: "No parseable historical race result was saved.",
+      trace: null,
+    };
+  }
+
+  const baseTrace = (override: {
+    applied: boolean;
+    capMultiplier: number | null;
+    capFinishTimeSec: number | null;
+    reason: string;
+  }): PlanGenerationHistoricalCapabilityTrace => ({
+    distance: capability.distance,
+    source_field: capability.sourceField,
+    finish_time_sec: capability.finishTimeSec,
+    year: capability.year,
+    age_months: capability.ageMonths,
+    applied_as_cap: override.applied,
+    cap_multiplier: override.capMultiplier,
+    cap_finish_time_sec: override.capFinishTimeSec,
+    reason: override.reason,
+  });
+
+  if (capability.distance !== input.raceDistance) {
+    const reason =
+      "Historical result is a different distance, so it is shown as context but not used as the current estimate cap.";
+
+    return {
+      applied: false,
+      capPaceSecPerKm: null,
+      reason,
+      trace: baseTrace({
+        applied: false,
+        capMultiplier: null,
+        capFinishTimeSec: null,
+        reason,
+      }),
+    };
+  }
+
+  const declineReason = getHistoricalCapabilityDeclineReason(input.history);
+
+  if (declineReason) {
+    return {
+      applied: false,
+      capPaceSecPerKm: null,
+      reason: declineReason,
+      trace: baseTrace({
+        applied: false,
+        capMultiplier: null,
+        capFinishTimeSec: null,
+        reason: declineReason,
+      }),
+    };
+  }
+
+  const capMultiplier = getHistoricalCapabilityCapMultiplier({
+    avgKm6w: input.history.avgKm6w,
+    ageMonths: capability.ageMonths,
+  });
+
+  if (capMultiplier === null) {
+    const reason =
+      "Historical result is too old or current recent volume is too low to cap the estimate.";
+
+    return {
+      applied: false,
+      capPaceSecPerKm: null,
+      reason,
+      trace: baseTrace({
+        applied: false,
+        capMultiplier: null,
+        capFinishTimeSec: null,
+        reason,
+      }),
+    };
+  }
+
+  const capFinishTimeSec = Math.round(capability.finishTimeSec * capMultiplier);
+  const capPaceSecPerKm = Math.round(capFinishTimeSec / distanceKmByRace[input.raceDistance]);
+  const applied = input.rawCurrentRacePaceSecPerKm > capPaceSecPerKm;
+  const reason = applied
+    ? "Historical same-distance capability prevents an unexplained excessive slowdown in the current estimate."
+    : "Current estimate is already within the historical capability buffer.";
+
+  return {
+    applied,
+    capPaceSecPerKm: applied ? capPaceSecPerKm : null,
+    reason,
+    trace: baseTrace({
+      applied,
+      capMultiplier,
+      capFinishTimeSec,
+      reason,
+    }),
+  };
+}
+
+function getHistoricalCapabilityDeclineReason(
+  history: RecentTrainingHistory,
+): string | null {
+  if (history.completedWeeks6w < 4) {
+    return "Historical result is not used as a cap because recent running coverage is incomplete.";
+  }
+
+  if (history.avgKm6w < 20) {
+    return "Historical result is not used as a cap because recent weekly running volume is below 20 km.";
+  }
+
+  if (history.recentRamp < 0.5) {
+    return "Historical result is not used as a cap because recent load has dropped sharply.";
+  }
+
+  if (
+    history.durabilityTrend === "poor" &&
+    history.longestRunToGoalDistanceRatio < 0.25
+  ) {
+    return "Historical result is not used as a cap because current durability evidence is poor.";
+  }
+
+  return null;
+}
+
+function getHistoricalCapabilityCapMultiplier(input: {
+  avgKm6w: number;
+  ageMonths: number | null;
+}): number | null {
+  const ageMonths = input.ageMonths ?? 18;
+
+  if (ageMonths <= 18) {
+    if (input.avgKm6w >= 30) {
+      return 1.1;
+    }
+
+    if (input.avgKm6w >= 20) {
+      return 1.15;
+    }
+  }
+
+  if (ageMonths <= 36) {
+    if (input.avgKm6w >= 30) {
+      return 1.15;
+    }
+
+    if (input.avgKm6w >= 20) {
+      return 1.2;
+    }
+  }
+
+  return null;
 }
 
 function getMarathonDurabilityPenalty(
@@ -1117,6 +1518,14 @@ function buildGoalAdjustmentSuggestion(input: {
     currentRacePaceSecPerKm: input.metrics.currentRacePaceSecPerKm,
     goalFlexibility: "fixed",
   });
+  const requiredImprovementPct =
+    (input.metrics.currentRacePaceSecPerKm - input.metrics.goalRacePaceSecPerKm!) /
+    input.metrics.currentRacePaceSecPerKm;
+  const overrideBlockReason = getRequestedGoalOverrideBlockReason({
+    input: input.input,
+    metrics: input.metrics,
+    requiredImprovementPct,
+  });
 
   return {
     originalTargetFinishTimeSec,
@@ -1124,7 +1533,21 @@ function buildGoalAdjustmentSuggestion(input: {
     currentEstimatedFinishTimeSec,
     feasibilityRating,
     fitnessConfidence: input.metrics.fitnessConfidence,
+    requiredImprovementPct: roundToHundredth(requiredImprovementPct * 100),
+    suggestedImprovementPct: roundToHundredth(cap.improvementPct * 100),
+    keepRequestedGoalAllowed: overrideBlockReason === null,
+    keepRequestedGoalBlockReason: overrideBlockReason,
     reason: cap.reason,
+    decisionTrace: buildPlanGenerationDecisionTrace({
+      input: input.input,
+      metrics: input.metrics,
+      currentEstimatedFinishTimeSec,
+      suggestedTargetFinishTimeSec,
+      requiredImprovementPct,
+      suggestedImprovementPct: cap.improvementPct,
+      suggestionReason: cap.reason,
+      keepRequestedGoalBlockReason: overrideBlockReason,
+    }),
   };
 }
 
@@ -1141,17 +1564,17 @@ function getSuggestedGoalImprovementCap(
     metrics.volumeCategory === "low_base" ||
     input.availability.selectedRunningDays.length <= 3 ||
     input.history.loadConsistency < 0.67;
-
-  if (
+  const hasHardRisk =
     input.athlete.injurySignal === "current_or_serious" ||
-    metrics.fitnessConfidence === "low" ||
-    hasWeakBase ||
-    hasWeakDurability
-  ) {
+    (input.goal.raceType === "marathon" && input.history.avgKm6w < 15) ||
+    input.history.completedWeeks6w < 4 ||
+    input.availability.selectedRunningDays.length < 3;
+
+  if (hasHardRisk) {
     return {
       improvementPct: 0.03,
       reason:
-        "The original target is not supported by current evidence. Because confidence, base, durability, or injury risk is limited, the suggested fastest target is capped at the realistic range.",
+        "The original target is not supported by current evidence. Because injury, very low base, limited coverage, or availability creates a hard risk signal, the suggested fastest target is capped at the realistic range.",
     };
   }
 
@@ -1165,7 +1588,39 @@ function getSuggestedGoalImprovementCap(
     return {
       improvementPct: 0.12,
       reason:
-        "The original target is not supported by current evidence. Evidence is strong enough to suggest the fastest supportable goal at the edge of very ambitious.",
+      "The original target is not supported by current evidence. Evidence is strong enough to suggest the fastest supportable goal at the edge of very ambitious.",
+    };
+  }
+
+  if (hasWeakBase || hasWeakDurability || metrics.fitnessConfidence === "low") {
+    if (input.goal.planMode === "very_aggressive") {
+      return {
+        improvementPct: 0.1,
+        reason:
+          "The original target is not supported by current evidence. Because you selected very aggressive mode and there is no hard block, the suggested target reaches the upper ambitious range while keeping warnings for weak base, durability, or confidence.",
+      };
+    }
+
+    if (input.goal.planMode === "aggressive") {
+      return {
+        improvementPct: 0.07,
+        reason:
+          "The original target is not supported by current evidence. Aggressive mode supports an ambitious suggested target, but weak base, durability, or confidence still prevents treating the original target as proven.",
+      };
+    }
+
+    if (input.goal.planMode === "moderate") {
+      return {
+        improvementPct: 0.05,
+        reason:
+          "The original target is not supported by current evidence. Moderate mode supports a realistic-to-ambitious suggested target while preserving current safety limits.",
+      };
+    }
+
+    return {
+      improvementPct: 0.03,
+      reason:
+        "The original target is not supported by current evidence. Relaxed mode keeps the suggested target near the realistic range.",
     };
   }
 
@@ -1173,6 +1628,128 @@ function getSuggestedGoalImprovementCap(
     improvementPct: 0.07,
     reason:
       "The original target is not supported by current evidence. The suggested target keeps the goal ambitious while staying inside the currently supportable range.",
+  };
+}
+
+function getRequestedGoalOverrideBlockReason(input: {
+  input: NormalizedPlanInput;
+  metrics: DerivedMetrics;
+  requiredImprovementPct: number;
+}): string | null {
+  if (input.input.athlete.injurySignal === "current_or_serious") {
+    return "Current pain or serious recent injury blocks requested-goal override.";
+  }
+
+  if (input.input.availability.selectedRunningDays.length < 3) {
+    return "Fewer than three available running days blocks requested-goal override.";
+  }
+
+  if (
+    input.input.goal.raceType === "marathon" &&
+    input.input.history.avgKm6w < 15
+  ) {
+    return "Recent marathon base is below 15 km/week, so the requested target is hard-blocked.";
+  }
+
+  if (
+    input.requiredImprovementPct > 0.25 &&
+    !input.metrics.currentRacePaceBreakdown.historicalCapApplied
+  ) {
+    return "Requested target requires more than 25% improvement from the current estimate without supporting historical capability.";
+  }
+
+  return null;
+}
+
+function buildPlanGenerationDecisionTrace(input: {
+  input: NormalizedPlanInput;
+  metrics: DerivedMetrics;
+  currentEstimatedFinishTimeSec: number;
+  suggestedTargetFinishTimeSec: number;
+  requiredImprovementPct: number;
+  suggestedImprovementPct: number;
+  suggestionReason: string;
+  keepRequestedGoalBlockReason: string | null;
+}): PlanGenerationDecisionTrace {
+  const history = input.input.history;
+  const breakdown = input.metrics.currentRacePaceBreakdown;
+  const historicalTrace = breakdown.historicalCapabilityTrace;
+  const requestedGoalPace = input.metrics.goalRacePaceSecPerKm;
+
+  return {
+    profile_snapshot: input.input.profileSnapshot,
+    imported_history: {
+      strava_connected: null,
+      app_logs_fetched: null,
+      strava_activities_fetched: history.stravaEvidenceActivityCount,
+      canonical_activities_used: history.effortClassifications.length,
+      duplicates_merged: null,
+      strava_detail_or_stream_runs: history.stravaEvidenceActivityCount,
+      weeks_covered: history.completedWeeks6w,
+    },
+    six_week_load: {
+      avg_km_6w: history.avgKm6w,
+      median_km_6w: history.medianKm6w,
+      max_week_6w: history.maxWeekKm6w,
+      min_nonzero_week_6w: history.minNonzeroWeekKm6w,
+      avg_time_min_6w: history.avgTimeMin6w,
+      runs_per_week_6w: history.runsPerWeek6w,
+      load_consistency: history.loadConsistency,
+      recent_ramp: history.recentRamp,
+      longest_run_6w: history.longestRunKm6w,
+      longest_run_duration_min_6w: history.longestRunDurationMin6w,
+      long_run_share: history.longestRunToWeeklyVolumeRatio,
+    },
+    fitness_anchor_candidates: history.fitnessAnchorCandidates,
+    selected_fitness_estimate: {
+      selected_anchor_workout_id: history.fitnessAnchorWorkoutId,
+      selected_anchor_date: history.fitnessAnchorSummary?.workout_date ?? null,
+      selected_anchor_classification:
+        history.fitnessAnchorSummary?.classification ?? null,
+      selected_anchor_recency_bucket:
+        history.fitnessAnchorSummary?.recency_bucket ?? null,
+      threshold_pace_source: history.thresholdEstimateSource,
+      estimated_threshold_pace_sec_per_km: input.metrics.thresholdSecPerKm,
+      raw_current_race_pace_sec_per_km:
+        breakdown.rawCurrentRacePaceSecPerKm,
+      current_race_pace_sec_per_km:
+        breakdown.currentRacePaceSecPerKm,
+      current_finish_time_sec: input.currentEstimatedFinishTimeSec,
+      penalties: {
+        base_multiplier: breakdown.baseMultiplier,
+        durability_penalty: breakdown.durabilityPenalty,
+        frequency_penalty: breakdown.frequencyPenalty,
+        source_penalty: breakdown.sourcePenalty,
+        short_anchor_penalty: breakdown.shortAnchorPenalty,
+        long_run_share_penalty: breakdown.longRunSharePenalty,
+        evidence_penalty: breakdown.evidencePenalty,
+        durability_evidence_penalty: breakdown.durabilityEvidencePenalty,
+      },
+      historical_cap_applied: breakdown.historicalCapApplied,
+      historical_cap_reason: breakdown.historicalCapReason,
+    },
+    goal_feasibility: {
+      requested_goal_pace_sec_per_km: requestedGoalPace,
+      current_estimated_pace_sec_per_km: input.metrics.currentRacePaceSecPerKm,
+      required_improvement_pct: roundToHundredth(
+        input.requiredImprovementPct * 100,
+      ),
+      feasibility_rating: input.metrics.feasibilityRating,
+      suggested_goal_finish_time_sec: input.suggestedTargetFinishTimeSec,
+      suggested_goal_cap_pct: roundToHundredth(
+        input.suggestedImprovementPct * 100,
+      ),
+      suggested_goal_reason: input.suggestionReason,
+      prior_marathon_considered:
+        historicalTrace?.distance === "marathon" ? true : false,
+      previous_marathon_ignored_reason:
+        historicalTrace?.distance === "marathon" && !historicalTrace.applied_as_cap
+          ? historicalTrace.reason
+          : null,
+      keep_requested_allowed: input.keepRequestedGoalBlockReason === null,
+      keep_requested_block_reason: input.keepRequestedGoalBlockReason,
+    },
+    historical_capability: historicalTrace,
   };
 }
 
@@ -1806,6 +2383,7 @@ function addDerivedMetricMessages(input: {
   feasibilityRating: GoalFeasibilityRating;
   fitnessConfidence: FitnessConfidence;
   currentRacePaceSecPerKm: number;
+  currentRacePaceBreakdown: CurrentRacePaceBreakdown;
   goalRacePaceSecPerKm: number | null;
   bridgeRacePaceSecPerKm: number;
   peakLoadKm: number;
@@ -1814,6 +2392,11 @@ function addDerivedMetricMessages(input: {
   input.input.assumptions.push(
     `Current race ability is estimated at roughly ${formatPaceLabel(input.currentRacePaceSecPerKm)} per km with ${input.fitnessConfidence} confidence.`,
   );
+  if (input.currentRacePaceBreakdown.historicalCapApplied) {
+    input.input.assumptions.push(
+      "Previous same-distance race history was used as capability context to prevent an unexplained excessive slowdown in the current estimate.",
+    );
+  }
   input.input.assumptions.push(
     `Peak load is planned around ${input.peakLoadKm} km/week with a peak long run around ${input.peakLongRunKm} km.`,
   );
@@ -5407,6 +5990,10 @@ function clamp(value: number, min: number, max: number): number {
 
 function roundDistance(distanceKm: number): number {
   return Math.round(distanceKm * 10) / 10;
+}
+
+function roundToHundredth(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function roundToNearestMinute(seconds: number): number {

@@ -5,6 +5,7 @@ import type {
   PlanGenerationAerobicEfficiencyMethod,
   PlanGenerationAerobicEfficiencySummary,
   PlanGenerationAerobicEfficiencyTrend,
+  PlanGenerationFitnessAnchorCandidateTrace,
   PlanGenerationFitnessAnchorRecencyBucket,
   PlanGenerationFitnessAnchorSummary,
   PlanGenerationFitnessConfidenceAdjustment,
@@ -93,6 +94,7 @@ export type TrainingEvidence = {
   possibleNearMaxCount6w: number;
   fastestPaceSecPerKm: number | null;
   fastestRunUsedAsFitnessAnchor: boolean;
+  fitnessAnchorCandidates: PlanGenerationFitnessAnchorCandidateTrace[];
   fitnessAnchorWorkoutId: string | null;
   fitnessAnchorDistanceKm: number | null;
   fitnessAnchorDurationSec: number | null;
@@ -292,6 +294,7 @@ export function analyzeTrainingEvidence(
     possibleNearMaxCount6w,
     fastestPaceSecPerKm: fastestWorkout?.avg_pace_sec_per_km ?? null,
     fastestRunUsedAsFitnessAnchor,
+    fitnessAnchorCandidates: thresholdEstimate.anchorCandidates,
     fitnessAnchorWorkoutId: thresholdEstimate.anchorWorkoutId,
     fitnessAnchorDistanceKm: thresholdAnchorWorkout?.distance_km ?? null,
     fitnessAnchorDurationSec: thresholdAnchorWorkout?.duration_sec ?? null,
@@ -694,13 +697,23 @@ function estimateThresholdPace(input: {
   source: ThresholdEstimateSource;
   anchorWorkoutId: string | null;
   anchorSummary: PlanGenerationFitnessAnchorSummary | null;
+  anchorCandidates: PlanGenerationFitnessAnchorCandidateTrace[];
 } {
+  const baseAnchorCandidates = buildFitnessAnchorCandidateTrace({
+    workouts: input.workouts,
+    effortClassifications: input.effortClassifications,
+    stravaEvidenceByActivityId: input.stravaEvidenceByActivityId,
+    anchorReferenceDate: input.anchorReferenceDate,
+    selectedWorkoutId: null,
+  });
+
   if (input.runnerProfile.threshold_pace_sec_per_km !== null) {
     return {
       secPerKm: input.runnerProfile.threshold_pace_sec_per_km,
       source: "saved_threshold",
       anchorWorkoutId: null,
       anchorSummary: null,
+      anchorCandidates: baseAnchorCandidates,
     };
   }
 
@@ -734,6 +747,13 @@ function estimateThresholdPace(input: {
         recency_weighting_changed_selection:
           anchorSelection.recencyWeightingChangedSelection,
       },
+      anchorCandidates: buildFitnessAnchorCandidateTrace({
+        workouts: input.workouts,
+        effortClassifications: input.effortClassifications,
+        stravaEvidenceByActivityId: input.stravaEvidenceByActivityId,
+        anchorReferenceDate: input.anchorReferenceDate,
+        selectedWorkoutId: selected.workout.id,
+      }),
     };
   }
 
@@ -743,6 +763,7 @@ function estimateThresholdPace(input: {
       source: "easy_pace_estimate",
       anchorWorkoutId: null,
       anchorSummary: null,
+      anchorCandidates: baseAnchorCandidates,
     };
   }
 
@@ -757,6 +778,7 @@ function estimateThresholdPace(input: {
       source: "easy_pace_estimate",
       anchorWorkoutId: null,
       anchorSummary: null,
+      anchorCandidates: baseAnchorCandidates,
     };
   }
 
@@ -765,6 +787,7 @@ function estimateThresholdPace(input: {
     source: "missing",
     anchorWorkoutId: null,
     anchorSummary: null,
+    anchorCandidates: baseAnchorCandidates,
   };
 }
 
@@ -1798,6 +1821,110 @@ function buildFitnessAnchorCandidates(input: {
   }
 
   return candidates;
+}
+
+function buildFitnessAnchorCandidateTrace(input: {
+  workouts: LoggedWorkout[];
+  effortClassifications: WorkoutEffortClassification[];
+  stravaEvidenceByActivityId: Map<string, StravaActivityEvidence>;
+  anchorReferenceDate: string | null;
+  selectedWorkoutId: string | null;
+}): PlanGenerationFitnessAnchorCandidateTrace[] {
+  const workoutsById = new Map(
+    input.workouts.map((workout) => [workout.id, workout]),
+  );
+
+  return input.effortClassifications.map((classification) => {
+    const workout = workoutsById.get(classification.loggedWorkoutId) ?? null;
+    const anchorSource = getThresholdSourceForAnchorQuality(classification.quality);
+    const stravaEvidence = workout
+      ? getMatchingStravaEvidence(workout, input.stravaEvidenceByActivityId)
+      : null;
+    const recency = workout
+      ? getFitnessAnchorRecency({
+          workoutDate: workout.workout_date,
+          referenceDate: input.anchorReferenceDate,
+        })
+      : { bucket: "0_14_days" as const, weight: 1 };
+    const effortQualityScore = getEffortQualityScore(classification.quality);
+    const sourceQualityScore = workout
+      ? getSourceQualityScore({
+          workout,
+          classification,
+          stravaEvidence,
+        })
+      : 0;
+    const dataConfidenceScore = workout
+      ? getDataConfidenceScore({
+          workout,
+          stravaEvidence,
+        })
+      : 0;
+    const rejectionReason = getFitnessAnchorRejectionReason({
+      workout,
+      classification,
+      anchorSourceExists: anchorSource !== null,
+    });
+    const eligible = rejectionReason === null;
+    const finalAnchorScore = eligible
+      ? roundToHundredth(
+          effortQualityScore *
+            sourceQualityScore *
+            dataConfidenceScore *
+            recency.weight,
+        )
+      : 0;
+
+    return {
+      workout_id: classification.loggedWorkoutId,
+      workout_date: workout?.workout_date ?? classification.workoutDate,
+      distance_km: workout?.distance_km ?? null,
+      duration_sec: workout?.duration_sec ?? null,
+      pace_sec_per_km: workout?.avg_pace_sec_per_km ?? classification.paceSecPerKm,
+      source: workout?.source === "strava" ? "strava" : "app",
+      classification: classification.quality,
+      effort_quality_score: effortQualityScore,
+      source_quality_score: sourceQualityScore,
+      recency_weight: recency.weight,
+      data_confidence_score: dataConfidenceScore,
+      final_anchor_score: finalAnchorScore,
+      hr_evidence_used:
+        Boolean(workout?.avg_heart_rate ?? workout?.max_heart_rate) ||
+        Boolean(stravaEvidence?.hasHeartRateStream),
+      power_evidence_used: Boolean(stravaEvidence?.hasPowerStream),
+      pr_or_best_effort_evidence_used:
+        (stravaEvidence?.prCount ?? 0) > 0 ||
+        (stravaEvidence?.bestEffortCount ?? 0) > 0 ||
+        (stravaEvidence?.achievementCount ?? 0) > 0,
+      eligible,
+      rejection_reason: rejectionReason,
+      selected: input.selectedWorkoutId === classification.loggedWorkoutId,
+    };
+  });
+}
+
+function getFitnessAnchorRejectionReason(input: {
+  workout: LoggedWorkout | null;
+  classification: WorkoutEffortClassification;
+  anchorSourceExists: boolean;
+}): string | null {
+  if (!input.workout) {
+    return "missing logged workout";
+  }
+
+  if (!input.anchorSourceExists) {
+    return "easy/controlled runs support aerobic context but are not max anchors";
+  }
+
+  if (input.workout.avg_pace_sec_per_km === null) {
+    return "missing reliable pace";
+  }
+
+  if (!isLongEnoughForFitnessAnchor(input.workout)) {
+    return "too short or too long for threshold anchor use";
+  }
+
+  return null;
 }
 
 function getBestFitnessAnchorCandidate(

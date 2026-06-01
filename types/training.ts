@@ -117,6 +117,11 @@ export type PlanGenerationHistorySummary = {
   message: string;
 };
 
+export type PlanGenerationGoalOverrideAction =
+  | "none"
+  | "use_suggested"
+  | "keep_requested";
+
 export type GenerateTrainingPlanApiResponse = {
   success: boolean;
   message: string;
@@ -132,13 +137,150 @@ export type GenerateTrainingPlanApiResponse = {
   historySummary: PlanGenerationHistorySummary | null;
 };
 
+export type PlanGenerationFitnessAnchorCandidateClassification =
+  | "race_time_trial"
+  | "possible_near_max"
+  | "hard_workout"
+  | "controlled"
+  | "easy_non_limit";
+
+export type PlanGenerationFitnessAnchorCandidateTrace = {
+  workout_id: string;
+  workout_date: string;
+  distance_km: number | null;
+  duration_sec: number | null;
+  pace_sec_per_km: number | null;
+  source: "app" | "strava" | "manual";
+  classification: PlanGenerationFitnessAnchorCandidateClassification;
+  effort_quality_score: number;
+  source_quality_score: number;
+  recency_weight: number;
+  data_confidence_score: number;
+  final_anchor_score: number;
+  hr_evidence_used: boolean;
+  power_evidence_used: boolean;
+  pr_or_best_effort_evidence_used: boolean;
+  eligible: boolean;
+  rejection_reason: string | null;
+  selected: boolean;
+};
+
+export type PlanGenerationImportedHistoryTrace = {
+  strava_connected: boolean | null;
+  app_logs_fetched: number | null;
+  strava_activities_fetched: number | null;
+  canonical_activities_used: number | null;
+  duplicates_merged: number | null;
+  strava_detail_or_stream_runs: number | null;
+  weeks_covered: number | null;
+};
+
+export type PlanGenerationHistoricalCapabilityTrace = {
+  distance: RaceDistance;
+  source_field: "previous_marathon_history" | "previous_half_marathon_history";
+  finish_time_sec: number;
+  year: number | null;
+  age_months: number | null;
+  applied_as_cap: boolean;
+  cap_multiplier: number | null;
+  cap_finish_time_sec: number | null;
+  reason: string;
+};
+
+export type PlanGenerationCurrentEstimateTrace = {
+  selected_anchor_workout_id: string | null;
+  selected_anchor_date: string | null;
+  selected_anchor_classification: string | null;
+  selected_anchor_recency_bucket: PlanGenerationFitnessAnchorRecencyBucket | null;
+  threshold_pace_source: string;
+  estimated_threshold_pace_sec_per_km: number;
+  raw_current_race_pace_sec_per_km: number;
+  current_race_pace_sec_per_km: number;
+  current_finish_time_sec: number;
+  penalties: {
+    base_multiplier: number;
+    durability_penalty: number;
+    frequency_penalty: number;
+    source_penalty: number;
+    short_anchor_penalty: number;
+    long_run_share_penalty: number;
+    evidence_penalty: number;
+    durability_evidence_penalty: number;
+  };
+  historical_cap_applied: boolean;
+  historical_cap_reason: string | null;
+};
+
+export type PlanGenerationDecisionTrace = {
+  profile_snapshot: {
+    race_type: RaceDistance;
+    race_date: string;
+    requested_target_finish_time_sec: number | null;
+    selected_aggressiveness: TrainingAggressiveness;
+    available_run_days: TrainingDay[];
+    max_weekday_duration_min: number | null;
+    max_weekend_duration_min: number | null;
+    age: number | null;
+    sex: Sex | null;
+    height_cm: number | null;
+    weight_kg: number | null;
+    saved_easy_pace_sec_per_km: number | null;
+    saved_threshold_pace_sec_per_km: number | null;
+    max_heart_rate: number | null;
+    resting_heart_rate: number | null;
+    lactate_threshold_heart_rate: number | null;
+    has_hr_zones: boolean;
+    has_power_zones: boolean;
+    vo2max: number | null;
+    current_pain_or_injury: boolean;
+    serious_recent_injury: boolean;
+    previous_marathon_history_present: boolean;
+    previous_half_marathon_history_present: boolean;
+  };
+  imported_history: PlanGenerationImportedHistoryTrace;
+  six_week_load: {
+    avg_km_6w: number;
+    median_km_6w: number;
+    max_week_6w: number;
+    min_nonzero_week_6w: number;
+    avg_time_min_6w: number | null;
+    runs_per_week_6w: number;
+    load_consistency: number;
+    recent_ramp: number;
+    longest_run_6w: number;
+    longest_run_duration_min_6w: number | null;
+    long_run_share: number | null;
+  };
+  fitness_anchor_candidates: PlanGenerationFitnessAnchorCandidateTrace[];
+  selected_fitness_estimate: PlanGenerationCurrentEstimateTrace;
+  goal_feasibility: {
+    requested_goal_pace_sec_per_km: number | null;
+    current_estimated_pace_sec_per_km: number;
+    required_improvement_pct: number | null;
+    feasibility_rating: PlanGenerationFeasibilityRating;
+    suggested_goal_finish_time_sec: number | null;
+    suggested_goal_cap_pct: number | null;
+    suggested_goal_reason: string | null;
+    prior_marathon_considered: boolean;
+    previous_marathon_ignored_reason: string | null;
+    keep_requested_allowed: boolean;
+    keep_requested_block_reason: string | null;
+  };
+  historical_capability: PlanGenerationHistoricalCapabilityTrace | null;
+};
+
 export type PlanGoalAdjustmentSuggestion = {
   originalTargetFinishTimeSec: number;
   suggestedTargetFinishTimeSec: number;
   currentEstimatedFinishTimeSec: number;
   feasibilityRating: PlanGenerationFeasibilityRating;
   fitnessConfidence: PlanGenerationFitnessConfidence;
+  requiredImprovementPct: number;
+  suggestedImprovementPct: number;
+  keepRequestedGoalAllowed: boolean;
+  keepRequestedGoalBlockReason: string | null;
   reason: string;
+  decisionTrace: PlanGenerationDecisionTrace;
 };
 
 export type WorkoutType =

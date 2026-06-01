@@ -1530,6 +1530,158 @@ describe("generateTrainingPlan", () => {
     );
   });
 
+  it("uses previous marathon history as capability context without treating it as current proof", () => {
+    const profile = makeProfile({
+      training_aggressiveness: "aggressive",
+      running_days_per_week: 4,
+      available_training_days: ["monday", "wednesday", "friday", "saturday"],
+      current_weekly_mileage_km: 35,
+      longest_recent_run_km: 16,
+      easy_pace_sec_per_km: 390,
+      threshold_pace_sec_per_km: null,
+      previous_marathon_history: "Toronto Waterfront Marathon 2029 - 3:45:59",
+    });
+    const raceGoal = makeRaceGoal({
+      goal_flexibility: "fixed",
+      target_priority: "aggressive",
+      race_priority: "A",
+      target_finish_time_sec: 13559,
+    });
+    const options = {
+      startDate: "2030-05-06",
+      recentHistory: makeRecentHistory([32, 34, 36, 37, 38, 35], "mixed"),
+    };
+
+    const suggestion = evaluatePlanGoalAdjustment(profile, raceGoal, options);
+    const generatedPlan = generateTrainingPlan(profile, raceGoal, options);
+
+    assert.equal(suggestion, null);
+    assert.equal(generatedPlan.trainingPlan.feasibility_rating, "very_ambitious");
+    assert.ok(
+      generatedPlan.trainingPlan.assumptions.some((assumption) =>
+        assumption.includes("Previous same-distance race history"),
+      ),
+    );
+  });
+
+  it("keeps easy controlled Strava efforts out of max-anchor selection", () => {
+    const generatedPlan = generateTrainingPlan(
+      makeProfile({
+        threshold_pace_sec_per_km: null,
+        easy_pace_sec_per_km: 360,
+        max_heart_rate: 190,
+      }),
+      makeRaceGoal({
+        goal_flexibility: "fixed",
+        target_finish_time_sec: 14400,
+      }),
+      {
+        startDate: "2030-05-06",
+        recentHistory: makeRecentHistory([38, 39, 40, 41, 42, 43], "mixed"),
+        recentHistoryWorkouts: [
+          makeLoggedWorkout({
+            id: "fast-controlled",
+            workout_date: "2030-04-08",
+            source: "strava",
+            source_activity_id: "controlled-strava",
+            distance_km: 8,
+            avg_pace_sec_per_km: 285,
+            avg_heart_rate: 132,
+            rpe: 2,
+            notes: "easy controlled run",
+          }),
+        ],
+        stravaActivityEvidence: [
+          makeStravaEvidence({
+            stravaActivityId: "controlled-strava",
+            hasHeartRateStream: true,
+          }),
+        ],
+      },
+    );
+
+    assert.equal(generatedPlan.trainingPlan.fitness_anchor_summary, null);
+    assert.ok(
+      generatedPlan.trainingPlan.assumptions.some((assumption) =>
+        assumption.includes("Threshold pace is estimated from easy pace"),
+      ),
+    );
+  });
+
+  it("makes suggested goal caps depend on aggressiveness when there is no hard block", () => {
+    const raceGoal = makeRaceGoal({
+      goal_flexibility: "fixed",
+      target_finish_time_sec: 10800,
+    });
+    const options = {
+      startDate: "2030-05-06",
+      recentHistory: makeRecentHistory([32, 34, 36, 37, 38, 35], "mixed"),
+    };
+    const relaxedSuggestion = evaluatePlanGoalAdjustment(
+      makeProfile({
+        training_aggressiveness: "relaxed",
+        running_days_per_week: 3,
+        available_training_days: ["tuesday", "thursday", "saturday"],
+        threshold_pace_sec_per_km: 330,
+      }),
+      raceGoal,
+      options,
+    );
+    const aggressiveSuggestion = evaluatePlanGoalAdjustment(
+      makeProfile({
+        training_aggressiveness: "aggressive",
+        running_days_per_week: 3,
+        available_training_days: ["tuesday", "thursday", "saturday"],
+        threshold_pace_sec_per_km: 330,
+      }),
+      raceGoal,
+      options,
+    );
+
+    assert.ok(relaxedSuggestion);
+    assert.ok(aggressiveSuggestion);
+    assert.equal(relaxedSuggestion.suggestedImprovementPct, 3);
+    assert.equal(aggressiveSuggestion.suggestedImprovementPct, 7);
+    assert.ok(
+      aggressiveSuggestion.suggestedTargetFinishTimeSec <
+        relaxedSuggestion.suggestedTargetFinishTimeSec,
+    );
+  });
+
+  it("generates with requested-goal override when no hard block applies", () => {
+    const profile = makeProfile({
+      training_aggressiveness: "aggressive",
+      running_days_per_week: 4,
+      available_training_days: ["monday", "wednesday", "friday", "saturday"],
+      threshold_pace_sec_per_km: 330,
+    });
+    const raceGoal = makeRaceGoal({
+      goal_flexibility: "fixed",
+      target_priority: "aggressive",
+      race_priority: "A",
+      target_finish_time_sec: 13800,
+    });
+    const options = {
+      startDate: "2030-05-06",
+      recentHistory: makeRecentHistory([32, 34, 36, 37, 38, 35], "mixed"),
+    };
+    const suggestion = evaluatePlanGoalAdjustment(profile, raceGoal, options);
+    const generatedPlan = generateTrainingPlan(profile, raceGoal, {
+      ...options,
+      goalOverrideAction: "keep_requested",
+    });
+
+    assert.ok(suggestion);
+    assert.equal(suggestion.keepRequestedGoalAllowed, true);
+    assert.equal(generatedPlan.trainingPlan.feasibility_rating, "not_credible");
+    assert.ok(
+      generatedPlan.trainingPlan.warnings.some((warning) =>
+        warning.includes("Requested-goal override was accepted"),
+      ),
+    );
+    assert.ok(generatedPlan.trainingPlan.goal_readiness_summary);
+  });
+
   it("generates with the confirmed suggested goal and records the adjustment", () => {
     const profile = makeProfile({
       running_days_per_week: 5,

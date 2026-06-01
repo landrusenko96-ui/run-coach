@@ -45,6 +45,7 @@ import {
 import type {
   GenerateTrainingPlanApiResponse,
   LoggedWorkout,
+  PlanGenerationGoalOverrideAction,
   PlanGoalAdjustmentSuggestion,
   PlanGenerationHistorySkippedActivity,
   PlanGenerationHistorySummary,
@@ -58,6 +59,7 @@ type GenerateTrainingPlanRequest = {
   startDate?: unknown;
   historyMode?: unknown;
   acceptSuggestedRealisticGoal?: unknown;
+  goalOverrideAction?: unknown;
 };
 
 type HistoryMode = "auto" | "manual";
@@ -79,6 +81,7 @@ async function readGenerateRequest(
   startDate?: string;
   historyMode: HistoryMode;
   acceptSuggestedRealisticGoal: boolean;
+  goalOverrideAction: PlanGenerationGoalOverrideAction;
 }> {
   const bodyText = await request.text();
 
@@ -87,6 +90,7 @@ async function readGenerateRequest(
       replaceActivePlan: false,
       historyMode: "auto",
       acceptSuggestedRealisticGoal: false,
+      goalOverrideAction: "none",
     };
   }
 
@@ -106,6 +110,12 @@ async function readGenerateRequest(
       : undefined;
   const historyMode = body.historyMode === "manual" ? "manual" : "auto";
   const acceptSuggestedRealisticGoal = body.acceptSuggestedRealisticGoal === true;
+  const goalOverrideAction =
+    body.goalOverrideAction === "keep_requested"
+      ? "keep_requested"
+      : body.goalOverrideAction === "use_suggested" || acceptSuggestedRealisticGoal
+        ? "use_suggested"
+        : "none";
 
   return {
     planName,
@@ -113,6 +123,7 @@ async function readGenerateRequest(
     startDate,
     historyMode,
     acceptSuggestedRealisticGoal,
+    goalOverrideAction,
   };
 }
 
@@ -140,6 +151,38 @@ function buildFailureResult(input: {
     assumptions: [],
     warnings: [],
     historySummary: input.historySummary ?? null,
+  };
+}
+
+function enrichGoalAdjustmentSuggestionWithHistory(
+  suggestion: PlanGoalAdjustmentSuggestion,
+  historySummary: PlanGenerationHistorySummary,
+  stravaActivityEvidence: unknown[],
+): PlanGoalAdjustmentSuggestion {
+  return {
+    ...suggestion,
+    decisionTrace: {
+      ...suggestion.decisionTrace,
+      imported_history: {
+        strava_connected:
+          historySummary.strava_workouts_imported.length > 0 ||
+          historySummary.strava_workouts_merged.length > 0 ||
+          stravaActivityEvidence.length > 0,
+        app_logs_fetched: historySummary.app_workouts_used.length,
+        strava_activities_fetched:
+          historySummary.strava_workouts_imported.length +
+          historySummary.strava_workouts_merged.length +
+          historySummary.strava_workouts_skipped.length,
+        canonical_activities_used: historySummary.weeks.reduce(
+          (total, week) => total + week.run_count,
+          0,
+        ),
+        duplicates_merged: historySummary.strava_workouts_merged.length,
+        strava_detail_or_stream_runs: stravaActivityEvidence.length,
+        weeks_covered: historySummary.weeks.filter((week) => week.run_count > 0)
+          .length,
+      },
+    },
   };
 }
 
@@ -563,15 +606,40 @@ export async function POST(request: Request) {
       stravaActivityEvidence,
       recentHistoryEvidenceWarnings: stravaEvidenceWarnings,
     };
-    const goalAdjustmentSuggestion = evaluatePlanGoalAdjustment(
+    const evaluatedGoalAdjustmentSuggestion = evaluatePlanGoalAdjustment(
       profile,
       raceGoal,
       generationOptions,
     );
+    const goalAdjustmentSuggestion = evaluatedGoalAdjustmentSuggestion
+      ? enrichGoalAdjustmentSuggestionWithHistory(
+          evaluatedGoalAdjustmentSuggestion,
+          historySummary,
+          stravaActivityEvidence,
+        )
+      : null;
 
     if (
       goalAdjustmentSuggestion &&
-      !generateRequest.acceptSuggestedRealisticGoal
+      generateRequest.goalOverrideAction === "keep_requested" &&
+      !goalAdjustmentSuggestion.keepRequestedGoalAllowed
+    ) {
+      return jsonResponse(
+        buildFailureResult({
+          message:
+            goalAdjustmentSuggestion.keepRequestedGoalBlockReason ??
+            "The requested target is hard-blocked by current safety constraints.",
+          needsGoalAdjustmentConfirmation: true,
+          goalAdjustmentSuggestion,
+          historySummary,
+        }),
+        409,
+      );
+    }
+
+    if (
+      goalAdjustmentSuggestion &&
+      generateRequest.goalOverrideAction === "none"
     ) {
       return jsonResponse(
         buildFailureResult({
@@ -587,9 +655,10 @@ export async function POST(request: Request) {
 
     const generatedPlan = generateTrainingPlan(profile, raceGoal, {
       ...generationOptions,
-      goalAdjustmentSuggestion: generateRequest.acceptSuggestedRealisticGoal
+      goalAdjustmentSuggestion: generateRequest.goalOverrideAction === "use_suggested"
         ? goalAdjustmentSuggestion
         : null,
+      goalOverrideAction: generateRequest.goalOverrideAction,
     });
     const customPlanName = normalizePlanName(generateRequest.planName);
     const savedPlan = await saveTrainingPlan(
