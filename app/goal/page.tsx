@@ -6,7 +6,7 @@ export default function GoalPage() {
     <>
       <PageHeader
         title="Goal"
-        description="Save the active race goal that future training plans will be built around."
+        description="Save the race goal fields that the rebuilt generator will use later."
       />
       <RaceGoalForm />
     </>

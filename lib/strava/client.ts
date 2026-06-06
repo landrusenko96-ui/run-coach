@@ -41,17 +41,23 @@ type RawStravaSummaryActivity = {
   type?: unknown;
   start_date?: unknown;
   start_date_local?: unknown;
+  timezone?: unknown;
   distance?: unknown;
   moving_time?: unknown;
   elapsed_time?: unknown;
   total_elevation_gain?: unknown;
   average_heartrate?: unknown;
   max_heartrate?: unknown;
+  has_heartrate?: unknown;
+  average_cadence?: unknown;
+  achievement_count?: unknown;
+  kudos_count?: unknown;
+  suffer_score?: unknown;
+  workout_type?: unknown;
+  gear_id?: unknown;
 };
 
 type RawStravaDetailedActivity = RawStravaSummaryActivity & {
-  achievement_count?: unknown;
-  workout_type?: unknown;
   average_speed?: unknown;
   max_speed?: unknown;
   perceived_exertion?: unknown;
@@ -93,14 +99,23 @@ export type StravaSummaryActivity = {
   id: string;
   name: string;
   sportType: string;
+  activityType: string | null;
   startDate: string;
   startDateLocal: string | null;
+  timezone: string | null;
   distanceM: number | null;
   movingTimeSec: number | null;
   elapsedTimeSec: number | null;
   totalElevationGainM: number | null;
   averageHeartRate: number | null;
   maxHeartRate: number | null;
+  hasHeartRate: boolean | null;
+  averageCadence: number | null;
+  achievementCount: number | null;
+  kudosCount: number | null;
+  sufferScore: number | null;
+  workoutType: number | null;
+  gearId: string | null;
   rawSummary: Record<string, unknown>;
 };
 
@@ -144,8 +159,6 @@ export type StravaBestEffort = {
 };
 
 export type StravaDetailedActivity = StravaSummaryActivity & {
-  achievementCount: number | null;
-  workoutType: number | null;
   averageSpeedMps: number | null;
   maxSpeedMps: number | null;
   perceivedExertion: number | null;
@@ -391,14 +404,23 @@ function buildStravaSummaryActivity(
     id: buildStravaActivityId(rawActivity.id),
     name: getText(rawActivity.name) ?? "Untitled Strava Activity",
     sportType,
+    activityType: getText(rawActivity.type),
     startDate: getRequiredDateTimeText(rawActivity.start_date, "start_date"),
     startDateLocal: getText(rawActivity.start_date_local),
+    timezone: getText(rawActivity.timezone),
     distanceM: getOptionalNumber(rawActivity.distance),
     movingTimeSec: getOptionalNumber(rawActivity.moving_time),
     elapsedTimeSec: getOptionalNumber(rawActivity.elapsed_time),
     totalElevationGainM: getOptionalNumber(rawActivity.total_elevation_gain),
     averageHeartRate: getOptionalNumber(rawActivity.average_heartrate),
     maxHeartRate: getOptionalNumber(rawActivity.max_heartrate),
+    hasHeartRate: getOptionalBoolean(rawActivity.has_heartrate),
+    averageCadence: getOptionalNumber(rawActivity.average_cadence),
+    achievementCount: getOptionalInteger(rawActivity.achievement_count),
+    kudosCount: getOptionalInteger(rawActivity.kudos_count),
+    sufferScore: getOptionalNumber(rawActivity.suffer_score),
+    workoutType: getOptionalInteger(rawActivity.workout_type),
+    gearId: getText(rawActivity.gear_id),
     rawSummary,
   };
 }
@@ -739,6 +761,7 @@ export async function refreshStravaAccessToken(
 export async function fetchRecentStravaActivities(input: {
   accessToken: string;
   afterEpochSeconds: number;
+  page?: number;
   perPage?: number;
   options?: Pick<StravaClientOptions, "fetchImpl"> & {
     baseUrl?: string;
@@ -751,7 +774,7 @@ export async function fetchRecentStravaActivities(input: {
   const url = new URL(`${baseUrl.replace(/\/+$/, "")}/athlete/activities`);
 
   url.searchParams.set("after", String(input.afterEpochSeconds));
-  url.searchParams.set("page", "1");
+  url.searchParams.set("page", String(input.page ?? 1));
   url.searchParams.set("per_page", String(input.perPage ?? 100));
 
   const response = await fetchImpl(url.toString(), {
@@ -791,12 +814,21 @@ export async function fetchStravaActivityById(input: {
     sportType: detailedActivity.sportType,
     startDate: detailedActivity.startDate,
     startDateLocal: detailedActivity.startDateLocal,
+    activityType: detailedActivity.activityType,
+    timezone: detailedActivity.timezone,
     distanceM: detailedActivity.distanceM,
     movingTimeSec: detailedActivity.movingTimeSec,
     elapsedTimeSec: detailedActivity.elapsedTimeSec,
     totalElevationGainM: detailedActivity.totalElevationGainM,
     averageHeartRate: detailedActivity.averageHeartRate,
     maxHeartRate: detailedActivity.maxHeartRate,
+    hasHeartRate: detailedActivity.hasHeartRate,
+    averageCadence: detailedActivity.averageCadence,
+    achievementCount: detailedActivity.achievementCount,
+    kudosCount: detailedActivity.kudosCount,
+    sufferScore: detailedActivity.sufferScore,
+    workoutType: detailedActivity.workoutType,
+    gearId: detailedActivity.gearId,
     rawSummary: detailedActivity.rawSummary,
   };
 }

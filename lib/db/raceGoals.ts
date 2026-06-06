@@ -2,8 +2,8 @@ import {
   getAuthenticatedUserId,
   getDbClient,
   type UserScopedDbOptions,
-} from "@/lib/db/supabaseClient";
-import type { RaceGoal } from "@/types/training";
+} from "./supabaseClient.ts";
+import type { RaceGoal } from "../../types/training.ts";
 
 export type SaveRaceGoalInput = Omit<
   RaceGoal,

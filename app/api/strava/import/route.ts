@@ -7,13 +7,8 @@ import {
   fetchPrivateStravaConnectionForUser,
   updateStravaConnectionTokens,
 } from "@/lib/db/stravaConnections";
-import { fetchFirstProfile } from "@/lib/db/profiles";
-import { fetchRaceGoalById } from "@/lib/db/raceGoals";
-import { fetchActiveTrainingPlanWithWorkouts } from "@/lib/db/trainingPlans";
-import {
-  fetchLoggedWorkoutsForTrainingPlan,
-  fetchWorkoutEvaluationsForTrainingPlan,
-} from "@/lib/db/workouts";
+import { fetchOrCreateHiddenProfile } from "@/lib/db/profiles";
+import { saveLoggedWorkout } from "@/lib/db/workouts";
 import {
   fetchRecentStravaActivities,
   refreshStravaAccessToken,
@@ -26,17 +21,14 @@ import {
 } from "@/lib/integrationConfig";
 import {
   buildEmptyStravaImportSummary,
-  importStravaActivitiesForActivePlan,
+  importStravaActivities,
 } from "@/lib/strava/importRuns";
 import { AuthRequiredError, requireServerUser } from "@/lib/supabase/auth";
 import { createServiceRoleClient } from "@/lib/supabase/serviceRole";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { saveLoggedWorkoutWithCompletion } from "@/lib/training/workoutLogging";
-import type { StravaImportDays, StravaImportResponse } from "@/types/strava";
+import type { StravaImportResponse } from "@/types/strava";
 
-type StravaImportRequest = {
-  days?: unknown;
-};
+const STRAVA_IMPORT_WINDOW_DAYS = 56;
 
 export const dynamic = "force-dynamic";
 
@@ -60,51 +52,11 @@ function buildSummaryResponse(input: {
   };
 }
 
-async function readImportDays(request: Request): Promise<StravaImportDays> {
-  const bodyText = await request.text();
-
-  if (!bodyText.trim()) {
-    return 7;
-  }
-
-  let body: StravaImportRequest;
-
-  try {
-    body = JSON.parse(bodyText) as StravaImportRequest;
-  } catch {
-    throw new Error("Request body must be valid JSON.");
-  }
-
-  if (body.days === undefined) {
-    return 7;
-  }
-
-  if (body.days === 7 || body.days === 14) {
-    return body.days;
-  }
-
-  throw new Error("days must be either 7 or 14.");
-}
-
-function getAfterEpochSeconds(days: StravaImportDays): number {
+function getAfterEpochSeconds(days: number): number {
   return Math.floor((Date.now() - days * 24 * 60 * 60 * 1000) / 1000);
 }
 
-export async function POST(request: Request) {
-  let days: StravaImportDays;
-
-  try {
-    days = await readImportDays(request);
-  } catch (error) {
-    return jsonResponse(
-      buildSummaryResponse({
-        ok: false,
-        message: error instanceof Error ? error.message : "Invalid import request.",
-      }),
-      400,
-    );
-  }
-
+export async function POST() {
   const supabase = await createSupabaseServerClient();
   let user: Awaited<ReturnType<typeof requireServerUser>>;
 
@@ -186,45 +138,20 @@ export async function POST(request: Request) {
     return jsonResponse(
       buildSummaryResponse({
         ok: false,
-        message: "Could not refresh the Strava connection. Reconnect Strava and try again.",
+        message:
+          "Could not refresh the Strava connection. Reconnect Strava and try again.",
       }),
       502,
     );
   }
 
-  const profile = await fetchFirstProfile(dbOptions);
-
-  if (!profile) {
-    return jsonResponse(
-      buildSummaryResponse({
-        ok: false,
-        message: "Create and save a Profile before importing Strava runs.",
-      }),
-      400,
-    );
-  }
-
-  const activePlan = await fetchActiveTrainingPlanWithWorkouts(
-    profile.id,
-    dbOptions,
-  );
-
-  if (!activePlan) {
-    return jsonResponse(
-      buildSummaryResponse({
-        ok: false,
-        message: "Generate or select an active training plan before importing Strava runs.",
-      }),
-      400,
-    );
-  }
-
+  const profile = await fetchOrCreateHiddenProfile(dbOptions);
   let activities: StravaSummaryActivity[];
 
   try {
     activities = await fetchRecentStravaActivities({
       accessToken,
-      afterEpochSeconds: getAfterEpochSeconds(days),
+      afterEpochSeconds: getAfterEpochSeconds(STRAVA_IMPORT_WINDOW_DAYS),
     });
   } catch {
     return jsonResponse(
@@ -236,35 +163,18 @@ export async function POST(request: Request) {
     );
   }
 
-  const [raceGoal, loggedWorkouts, workoutEvaluations] = await Promise.all([
-    fetchRaceGoalById(activePlan.plan.race_goal_id, dbOptions),
-    fetchLoggedWorkoutsForTrainingPlan(activePlan.plan.id, dbOptions),
-    fetchWorkoutEvaluationsForTrainingPlan(activePlan.plan.id, dbOptions),
-  ]);
   const existingActivityIds = await fetchExistingStravaImportIds(supabase, {
     userId: user.id,
     stravaActivityIds: activities.map((activity) => activity.id),
   });
-  const summary = await importStravaActivitiesForActivePlan({
+  const summary = await importStravaActivities({
     userId: user.id,
     profile,
-    raceGoal,
-    plan: activePlan.plan,
-    plannedWorkouts: activePlan.workouts,
-    loggedWorkouts,
-    workoutEvaluations,
     activities,
     dependencies: {
       isDuplicate: async (stravaActivityId) =>
         existingActivityIds.has(stravaActivityId),
-      saveLoggedWorkoutWithCompletion: (input) =>
-        saveLoggedWorkoutWithCompletion({
-          profile,
-          raceGoal,
-          plan: activePlan.plan,
-          ...input,
-          db: dbOptions,
-        }),
+      saveLoggedWorkout: (input) => saveLoggedWorkout(input, dbOptions),
       saveStravaActivity: async (input) => {
         await saveStravaActivity(supabase, input);
         existingActivityIds.add(input.strava_activity_id);

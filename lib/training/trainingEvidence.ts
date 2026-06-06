@@ -1043,13 +1043,9 @@ function addEvidenceMessages(input: {
     );
   }
 
-  if (
-    input.raceGoal.course_elevation_notes?.trim() ||
-    input.runnerProfile.previous_half_marathon_history?.trim() ||
-    input.runnerProfile.previous_marathon_history?.trim()
-  ) {
+  if (input.raceGoal.course_elevation_notes?.trim()) {
     input.assumptions.push(
-      "Race-history and course notes are treated as supporting context, not proof of current fitness.",
+      "Course notes are treated as supporting context, not proof of current fitness.",
     );
   }
 }

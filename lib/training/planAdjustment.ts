@@ -101,7 +101,7 @@ export function suggestPlanAdjustment(
       futureWorkouts: updatedFuturePlannedWorkouts,
       plannedFutureWorkouts,
       loggedWorkout: input.loggedWorkout,
-      profileEasyPaceSecPerKm: input.profile.easy_pace_sec_per_km,
+      profileEasyPaceSecPerKm: input.profile.easy_pace_sec_per_km ?? null,
     });
   }
 
@@ -116,7 +116,7 @@ export function suggestPlanAdjustment(
       futureWorkouts: updatedFuturePlannedWorkouts,
       plannedFutureWorkouts,
       loggedWorkout: input.loggedWorkout,
-      profileEasyPaceSecPerKm: input.profile.easy_pace_sec_per_km,
+      profileEasyPaceSecPerKm: input.profile.easy_pace_sec_per_km ?? null,
     });
   }
 

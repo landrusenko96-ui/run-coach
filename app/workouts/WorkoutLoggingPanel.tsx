@@ -18,7 +18,7 @@ import {
   fetchWorkoutExportsForTrainingPlan,
   markSyncedGarminWorkoutExportsStale,
 } from "@/lib/db/workoutExports";
-import { fetchFirstProfile } from "@/lib/db/profiles";
+import { fetchOrCreateHiddenProfile } from "@/lib/db/profiles";
 import { fetchRaceGoalById } from "@/lib/db/raceGoals";
 import { fetchActiveTrainingPlanWithWorkouts } from "@/lib/db/trainingPlans";
 import {
@@ -59,7 +59,6 @@ import type {
   IntervalsPublishWorkoutResult,
   IntervalsWorkoutSync,
   IntervalsWorkoutSyncStatus,
-  StravaImportDays,
   StravaImportResponse,
   StravaStatusResponse,
   WorkoutExport,
@@ -235,8 +234,6 @@ const emptyBulkPublishSelection: BulkPublishSelectionState = {
   defaultKey: "",
   selectedWorkoutIds: [],
 };
-
-const stravaImportDayOptions: StravaImportDays[] = [7, 14];
 
 const runWorkoutTypes: WorkoutType[] = [
   "easy",
@@ -1150,8 +1147,6 @@ export function WorkoutLoggingPanel() {
     useState<StravaLoadState>("loading");
   const [stravaStatus, setStravaStatus] =
     useState<StravaStatusResponse | null>(null);
-  const [stravaImportDays, setStravaImportDays] =
-    useState<StravaImportDays>(7);
   const [stravaImporting, setStravaImporting] = useState(false);
   const [stravaImportSummary, setStravaImportSummary] =
     useState<StravaImportResponse | null>(null);
@@ -1216,18 +1211,7 @@ export function WorkoutLoggingPanel() {
 
   const loadWorkouts = useCallback(async (successMessage?: string) => {
     try {
-      const profile = await fetchFirstProfile();
-
-      if (!profile) {
-        setWorkoutsState(emptyState);
-        setForm(emptyForm);
-        setBulkPublishing(false);
-        setBulkPublishResults([]);
-        setStravaImporting(false);
-        setMessage(successMessage ?? "Create and save a Profile first.");
-        setStatus("ready");
-        return;
-      }
+      const profile = await fetchOrCreateHiddenProfile();
 
       const activePlan = await fetchActiveTrainingPlanWithWorkouts(profile.id);
 
@@ -1900,7 +1884,6 @@ export function WorkoutLoggingPanel() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ days: stravaImportDays }),
       });
       const result = (await response.json()) as StravaImportResponse;
 
@@ -2165,32 +2148,15 @@ export function WorkoutLoggingPanel() {
               </div>
             ) : (
               <div className="mt-4 flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
-                <div className="flex w-fit rounded-md border border-slate-300 bg-white p-1">
-                  {stravaImportDayOptions.map((days) => (
-                    <button
-                      aria-pressed={stravaImportDays === days}
-                      className={`rounded px-3 py-1.5 text-sm font-medium ${
-                        stravaImportDays === days
-                          ? "bg-slate-900 text-white"
-                          : "text-slate-700 hover:bg-slate-50"
-                      }`}
-                      disabled={isBusy}
-                      key={days}
-                      onClick={() => setStravaImportDays(days)}
-                      type="button"
-                    >
-                      Last {days} days
-                    </button>
-                  ))}
-                </div>
-
                 <button
                   className="w-fit rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-400"
                   disabled={isBusy}
                   onClick={() => void handleImportStravaRuns()}
                   type="button"
                 >
-                  {stravaImporting ? "Importing..." : "Import latest Strava runs"}
+                  {stravaImporting
+                    ? "Importing..."
+                    : "Import last 56 days from Strava"}
                 </button>
               </div>
             )}

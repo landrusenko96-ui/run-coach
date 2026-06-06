@@ -5,7 +5,7 @@ import {
   fetchIntervalsConnectionForProfile,
   saveIntervalsConnection,
 } from "@/lib/db/intervalsConnections";
-import { fetchFirstProfile } from "@/lib/db/profiles";
+import { fetchOrCreateHiddenProfile } from "@/lib/db/profiles";
 import type { IntervalsEnvStatus } from "@/lib/intervals/config";
 import type { IntervalsConnection, Profile } from "@/types";
 
@@ -71,15 +71,9 @@ export function IntervalsSettingsPanel({
 
     async function loadSettings() {
       try {
-        const loadedProfile = await fetchFirstProfile();
+        const loadedProfile = await fetchOrCreateHiddenProfile();
 
         if (!isMounted) {
-          return;
-        }
-
-        if (!loadedProfile) {
-          setStatus("ready");
-          setMessage("Create and save a Profile first, then come back here.");
           return;
         }
 
@@ -128,7 +122,7 @@ export function IntervalsSettingsPanel({
 
     if (!profile) {
       setStatus("error");
-      setMessage("Create and save a Profile first, then come back here.");
+      setMessage("Could not prepare the hidden profile anchor.");
       return;
     }
 

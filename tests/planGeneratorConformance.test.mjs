@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import {
   evaluatePlanGoalAdjustment,
   generateTrainingPlan,
-} from "../lib/training/planGenerator.ts";
+} from "../lib/training/legacy/planGenerator.legacy.ts";
 
 const baseProfile = {
   id: "profile-1",

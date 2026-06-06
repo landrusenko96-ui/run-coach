@@ -189,9 +189,9 @@ Only apply/push a Supabase migration when all of these are true:
 
 1. the migration file already existed before the current assistant execution turn started;
 2. the user has explicitly approved applying that migration in the current turn;
-3. the change is not critical, destructive, risky, or likely to break existing app functionality.
+3. the migration risk has been reviewed and summarized before applying.
 
-If a Supabase change is critical, destructive, risky, or may break existing app functionality, do not apply it automatically. Ask the user to apply it manually instead, and provide the exact migration file plus clear manual steps.
+Destructive, critical, risky, or functionality-breaking Supabase migrations may be applied remotely only when the user explicitly approves that exact migration in the current turn. Before applying, state the affected table/columns/data, why the change is needed, the expected app impact, and the verification query or check. Never apply these migrations automatically or from implied approval.
 
 For tables in exposed schemas such as `public`, enable RLS by default unless there is a clear documented reason not to.
 

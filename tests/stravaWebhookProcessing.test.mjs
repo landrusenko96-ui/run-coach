@@ -4,33 +4,10 @@ import {
   processPendingStravaWebhookEvents,
   processSingleStravaWebhookEvent,
 } from "../lib/strava/webhookProcessing.ts";
-import { importSingleStravaActivityForActivePlan } from "../lib/strava/importRuns.ts";
+import { importSingleStravaActivity } from "../lib/strava/importRuns.ts";
 
 const profile = {
   id: "profile-1",
-};
-
-const raceGoal = {
-  id: "race-goal-1",
-};
-
-const plan = {
-  id: "plan-1",
-  profile_id: "profile-1",
-  race_goal_id: "race-goal-1",
-  start_date: "2026-05-20",
-  end_date: "2026-06-20",
-};
-
-const plannedWorkout = {
-  id: "planned-1",
-  training_plan_id: "plan-1",
-  profile_id: "profile-1",
-  race_goal_id: "race-goal-1",
-  workout_date: "2026-05-20",
-  workout_type: "easy",
-  status: "planned",
-  terrain: null,
 };
 
 const supabase = {};
@@ -39,8 +16,6 @@ const skippedActivityActions = new Set([
   "skipped_duplicate",
   "skipped_non_run",
   "skipped_invalid",
-  "skipped_before_plan_start",
-  "skipped_already_logged",
 ]);
 
 function webhookEvent(overrides = {}) {
@@ -94,8 +69,8 @@ function loggedWorkout(overrides = {}) {
   return {
     id: "logged-123456789",
     profile_id: "profile-1",
-    race_goal_id: "race-goal-1",
-    training_plan_id: "plan-1",
+    race_goal_id: null,
+    training_plan_id: null,
     planned_workout_id: null,
     workout_date: "2026-05-20",
     workout_type: "run",
@@ -110,27 +85,6 @@ function loggedWorkout(overrides = {}) {
     elevation_gain_m: 20,
     rpe: null,
     notes: "Imported from Strava: Morning Run",
-    created_at: "2026-05-20T12:00:00.000Z",
-    updated_at: "2026-05-20T12:00:00.000Z",
-    ...overrides,
-  };
-}
-
-function workoutEvaluation(overrides = {}) {
-  return {
-    id: "evaluation-1",
-    logged_workout_id: "logged-123456789",
-    planned_workout_id: "planned-1",
-    profile_id: "profile-1",
-    training_plan_id: "plan-1",
-    overall_score: 90,
-    completion_score: 90,
-    pace_accuracy_score: 90,
-    distance_completion_score: 90,
-    effort_control_score: 90,
-    training_value_score: 90,
-    risk_level: "low",
-    summary: null,
     created_at: "2026-05-20T12:00:00.000Z",
     updated_at: "2026-05-20T12:00:00.000Z",
     ...overrides,
@@ -155,7 +109,7 @@ function createHarness({
     fetchWebhookActivity: [],
     loadImportContext: [],
     importSingleActivity: [],
-    saveLoggedWorkoutWithCompletion: [],
+    saveLoggedWorkout: [],
     saveStravaActivity: [],
     finishWebhookEvent: [],
   };
@@ -170,11 +124,6 @@ function createHarness({
   let timestampIndex = 0;
   const context = {
     profile,
-    raceGoal,
-    plan,
-    plannedWorkouts: [plannedWorkout],
-    loggedWorkouts: [],
-    workoutEvaluations: [],
     ...importContext,
   };
   const dependencies = {
@@ -266,37 +215,24 @@ function createHarness({
     importSingleActivity: async (input) => {
       calls.importSingleActivity.push(input);
 
-      return importSingleStravaActivityForActivePlan(input);
+      return importSingleStravaActivity(input);
     },
-    saveLoggedWorkoutWithCompletion: async (input) => {
-      calls.saveLoggedWorkoutWithCompletion.push(input);
+    saveLoggedWorkout: async (input) => {
+      calls.saveLoggedWorkout.push(input);
 
       if (saveLoggedWorkoutError) {
         throw saveLoggedWorkoutError;
       }
 
       const savedLoggedWorkout = loggedWorkout({
-        id: `logged-${input.loggedWorkoutInput.source_activity_id}`,
-        training_plan_id: input.loggedWorkoutInput.training_plan_id,
-        planned_workout_id: input.plannedWorkout?.id ?? null,
-        workout_date: input.loggedWorkoutInput.workout_date,
-        source_activity_id: input.loggedWorkoutInput.source_activity_id,
+        id: `logged-${input.source_activity_id}`,
+        training_plan_id: input.training_plan_id,
+        planned_workout_id: input.planned_workout_id,
+        workout_date: input.workout_date,
+        source_activity_id: input.source_activity_id,
       });
 
-      return {
-        ok: true,
-        loggedWorkout: savedLoggedWorkout,
-        workoutEvaluation: input.plannedWorkout
-          ? workoutEvaluation({
-              logged_workout_id: savedLoggedWorkout.id,
-              planned_workout_id: input.plannedWorkout.id,
-            })
-          : null,
-        scored: Boolean(input.plannedWorkout),
-        adjusted: false,
-        message: "Imported.",
-        followupError: null,
-      };
+      return savedLoggedWorkout;
     },
     saveStravaActivity: async (_supabase, input) => {
       calls.saveStravaActivity.push(input);
@@ -335,7 +271,7 @@ describe("Strava webhook event processing", () => {
     assert.equal(event.attempts, 1);
     assert.ok(event.processing_started_at);
     assert.ok(event.processed_at);
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 0);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 0);
   });
 
   it("fetches and imports activity create events through the shared import path", async () => {
@@ -352,7 +288,7 @@ describe("Strava webhook event processing", () => {
     assert.equal(event.action_taken, "imported");
     assert.equal(event.user_id, "user-1");
     assert.equal(event.logged_workout_id, "logged-123456789");
-    assert.equal(event.planned_workout_id, "planned-1");
+    assert.equal(event.planned_workout_id, null);
     assert.equal(event.import_summary.imported, 1);
     assert.equal(harness.calls.fetchWebhookActivity.length, 1);
     assert.equal(harness.calls.importSingleActivity.length, 1);
@@ -360,7 +296,7 @@ describe("Strava webhook event processing", () => {
       harness.calls.importSingleActivity[0].activity.id,
       "123456789",
     );
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 1);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 1);
     assert.equal(harness.calls.saveStravaActivity.length, 1);
   });
 
@@ -398,7 +334,7 @@ describe("Strava webhook event processing", () => {
       harness.getEvent("second-create").action_taken,
       "skipped_duplicate",
     );
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 1);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 1);
     assert.equal(harness.calls.saveStravaActivity.length, 1);
   });
 
@@ -417,7 +353,7 @@ describe("Strava webhook event processing", () => {
     assert.equal(event.action_taken, "skipped_duplicate");
     assert.equal(event.import_summary.skippedDuplicates, 1);
     assert.equal(event.logged_workout_id, null);
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 0);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 0);
   });
 
   it("skips non-run activity create events without creating workouts", async () => {
@@ -439,7 +375,7 @@ describe("Strava webhook event processing", () => {
     assert.equal(harness.getEvent().processing_status, "processed");
     assert.equal(harness.getEvent().action_taken, "skipped_non_run");
     assert.equal(harness.calls.importSingleActivity.length, 1);
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 0);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 0);
     assert.equal(harness.calls.saveStravaActivity.length, 0);
   });
 
@@ -455,43 +391,6 @@ describe("Strava webhook event processing", () => {
         activity: activity({ movingTimeSec: 0 }),
         expectedAction: "skipped_invalid",
       },
-      {
-        name: "before plan",
-        activity: activity({
-          startDate: "2026-05-19T11:00:00Z",
-          startDateLocal: "2026-05-19T07:00:00",
-        }),
-        expectedAction: "skipped_before_plan_start",
-      },
-      {
-        name: "already logged",
-        activity: activity(),
-        importContext: {
-          loggedWorkouts: [
-            loggedWorkout({
-              id: "manual-log-1",
-              source: "manual",
-              source_activity_id: null,
-              workout_date: "2026-05-20",
-            }),
-          ],
-        },
-        expectedAction: "skipped_already_logged",
-      },
-      {
-        name: "already matched",
-        activity: activity(),
-        importContext: {
-          loggedWorkouts: [
-            loggedWorkout({
-              id: "linked-log-1",
-              planned_workout_id: "planned-1",
-              workout_date: "2026-05-19",
-            }),
-          ],
-        },
-        expectedAction: "skipped_already_logged",
-      },
     ];
 
     for (const testCase of cases) {
@@ -503,7 +402,6 @@ describe("Strava webhook event processing", () => {
           userId: "user-1",
           activity: testCase.activity,
         },
-        importContext: testCase.importContext,
       });
 
       await processSingleStravaWebhookEvent("event-1", {
@@ -584,7 +482,7 @@ describe("Strava webhook event processing", () => {
     assert.equal(harness.getEvent("deauth-event").import_summary.attentionNeeded, true);
     assert.equal(harness.calls.fetchWebhookActivity.length, 0);
     assert.equal(harness.calls.importSingleActivity.length, 0);
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 0);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 0);
     assert.equal(harness.calls.saveStravaActivity.length, 0);
   });
 
@@ -644,7 +542,7 @@ describe("Strava webhook event processing", () => {
     );
     assert.equal(harness.calls.fetchWebhookActivity.length, 0);
     assert.equal(harness.calls.importSingleActivity.length, 0);
-    assert.equal(harness.calls.saveLoggedWorkoutWithCompletion.length, 0);
+    assert.equal(harness.calls.saveLoggedWorkout.length, 0);
     assert.equal(harness.calls.saveStravaActivity.length, 0);
   });
 

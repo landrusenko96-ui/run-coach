@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { StravaImportSummary } from "@/components/StravaImportSummary";
 import type {
-  StravaImportDays,
   StravaImportResponse,
   StravaWebhookProcessPendingResponse,
   StravaWebhookRecentEvent,
@@ -14,8 +13,6 @@ import type {
 
 type LoadState = "loading" | "ready" | "error";
 type WebhookSubscriptionStatus = "unknown" | "active" | "missing" | "error";
-
-const dayOptions: StravaImportDays[] = [7, 14];
 
 function getStatusBadgeClass(isConnected: boolean): string {
   return isConnected
@@ -102,13 +99,12 @@ async function fetchStravaWebhookStatus(): Promise<StravaWebhookStatusResponse> 
   return result;
 }
 
-async function importStravaRuns(days: StravaImportDays): Promise<StravaImportResponse> {
+async function importStravaRuns(): Promise<StravaImportResponse> {
   const response = await fetch("/api/strava/import", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ days }),
   });
   const result = (await response.json()) as StravaImportResponse;
 
@@ -174,7 +170,6 @@ export function StravaSettingsPanel() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [status, setStatus] = useState<StravaStatusResponse | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [importDays, setImportDays] = useState<StravaImportDays>(7);
   const [importSummary, setImportSummary] =
     useState<StravaImportResponse | null>(null);
   const [webhookSubscription, setWebhookSubscription] =
@@ -352,7 +347,7 @@ export function StravaSettingsPanel() {
     setImportSummary(null);
 
     try {
-      const result = await importStravaRuns(importDays);
+      const result = await importStravaRuns();
 
       setImportSummary(result);
       setMessage(result.message);
@@ -548,32 +543,13 @@ export function StravaSettingsPanel() {
           </button>
         ) : (
           <>
-            <div className="flex w-fit rounded-md border border-slate-300 bg-white p-1">
-              {dayOptions.map((days) => (
-                <button
-                  aria-pressed={importDays === days}
-                  className={`rounded px-3 py-1.5 text-sm font-medium ${
-                    importDays === days
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-700 hover:bg-slate-50"
-                  }`}
-                  disabled={isBusy}
-                  key={days}
-                  onClick={() => setImportDays(days)}
-                  type="button"
-                >
-                  Last {days} days
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
               onClick={() => void handleImport()}
               disabled={isBusy}
               className="w-fit rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-400"
             >
-              {isImporting ? "Importing..." : "Import latest Strava runs"}
+              {isImporting ? "Importing..." : "Import last 56 days from Strava"}
             </button>
 
             <button

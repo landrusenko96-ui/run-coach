@@ -7,7 +7,7 @@ import {
   fetchRecentPlanAdjustmentsForTrainingPlan,
 } from "@/lib/db/planAdjustments";
 import { fetchIntervalsWorkoutSyncsForTrainingPlan } from "@/lib/db/intervalsWorkoutSyncs";
-import { fetchFirstProfile } from "@/lib/db/profiles";
+import { fetchOrCreateHiddenProfile } from "@/lib/db/profiles";
 import { fetchActiveTrainingPlanWithWorkouts } from "@/lib/db/trainingPlans";
 import {
   fetchLoggedWorkoutsForTrainingPlan,
@@ -423,14 +423,7 @@ export function DashboardPanel() {
 
   const loadDashboard = useCallback(async () => {
     try {
-      const profile = await fetchFirstProfile();
-
-      if (!profile) {
-        setDashboardState(emptyState);
-        setMessage("Create and save a Profile first.");
-        setStatus("ready");
-        return;
-      }
+      const profile = await fetchOrCreateHiddenProfile();
 
       const activePlan = await fetchActiveTrainingPlanWithWorkouts(profile.id);
 
@@ -440,7 +433,7 @@ export function DashboardPanel() {
           profile,
         });
         setMessage(
-          "Generate or select an active training plan on the Plan page to see dashboard metrics.",
+          "No active training plan is selected. Plan generation is temporarily disabled while setup inputs are being rebuilt.",
         );
         setStatus("ready");
         return;

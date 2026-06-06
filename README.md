@@ -6,7 +6,7 @@ Run.B*tch.app is a private web app for adaptive marathon preparation. The long-t
 
 Runner profile -> Race goal -> Training plan -> Workout logging -> Workout evaluation -> Plan adjustment -> Updated plan
 
-The most important feature is the adaptive training plan. This repository now contains the early private MVP flow for profile setup, race goals, rule-based plan generation, manual workout logging, workout scoring, plan adjustment, dashboard status, Intervals.icu planned-workout publishing, an experimental private direct Garmin export bridge, manual Strava run import, Strava webhook intake/processing, and production deployment readiness docs.
+The most important feature is the adaptive training plan. The current milestone has reset profile, race-goal, and plan-generation inputs so they can be rebuilt from scratch. The app keeps auth, hidden profile anchors, manual workout logging, workout scoring, plan adjustment, dashboard status, Intervals.icu planned-workout publishing, an experimental private direct Garmin export bridge, manual Strava run import, Strava webhook intake/processing, and production deployment readiness docs.
 
 ## How to run locally
 
@@ -50,10 +50,9 @@ For production deployment setup and production smoke tests, use
 - Email one-time-code login uses Supabase Auth. App pages require a signed-in non-anonymous user.
 - A header sign-out button signs out the current browser session and returns to `/login`.
 - User-owned Supabase tables are protected with `user_id` ownership and RLS policies from Milestone 9.5.
-- Profile and race goal forms save to Supabase.
-- Rule-based initial plan generation is now treated as complete for the current product state. It creates planned workouts from six-week evidence, Strava detail/stream signals when available, feasibility checks, terrain/durability rules, intensity caps, and a variable-driven workout subtype library while preserving DB-safe workout types, structured workout documents, and persisted generation metadata.
+- Profile now saves Block 2 schedule/availability, Block 3 training-environment, Block 4 optional physiology, and Block 5 historical race result fields against a hidden user-owned profile anchor. The Goal page saves the Block 1 race-goal fields.
+- Active plan generation is temporarily disabled. The v2 skeleton and retired v1 generator remain in the repo as reference code.
 - The detailed generator architecture and rule reference is in [`docs/PLAN_GENERATOR_LOGIC.md`](docs/PLAN_GENERATOR_LOGIC.md).
-- New plans start today by default, can start on a selected future date, and block starts that are in the past or too close to race day.
 - Manual workout logging saves completed workouts and generates rule-based workout scores.
 - Plan adjustment logic can update future planned workouts with an audit record.
 - Dashboard acts as a weekly command center with today's workout, the next workout, this-week status, export health, attention items, recent logs, recent scores, and plan-change summaries.
@@ -69,8 +68,8 @@ For production deployment setup and production smoke tests, use
 - Known limitation: automatic Garmin deletion/update is not built. The app only changes Garmin workouts after a direct user action.
 - Settings includes a Direct Garmin Bridge troubleshooting panel.
 - Strava OAuth connection and manual run import are available from Settings and Workouts.
-- Strava import skips duplicate activities, non-runs, invalid runs, pre-plan runs, and active-plan days already covered by logged workouts.
-- Initial plan generation can also use the Strava connection to fetch the last 42 days when saved app workout history is incomplete.
+- Strava import fetches the last 56 days and saves valid run activities as unlinked workout logs. It skips duplicate Strava activity IDs, non-runs, and invalid runs.
+- Strava import no longer scores, evaluates, matches to plans, adjusts plans, or uses app-logged workouts for import decisions.
 - Strava webhooks can store new activity events, process them server-side, and fall back to manual pending-event processing.
 - Production deployment readiness has been documented for Vercel, Supabase, Strava, Intervals.icu, and the private Garmin bridge.
 - The hosted Garmin deployment was infrastructure-only. No app UI, plan generation, or product functionality changed for that deployment.
@@ -222,7 +221,7 @@ Strava webhook calls directly.
 
 ## Strava Import Setup
 
-Manual Strava import lets you connect Strava, then import recent runs from the last 7 or 14 days. It does not use Strava webhooks.
+Manual Strava import lets you connect Strava, then import recent runs from the last 56 days. It does not require an active plan.
 
 To set it up locally:
 
@@ -246,15 +245,15 @@ STRAVA_WEBHOOK_CALLBACK_URL=https://your-public-app-url.example.com/api/strava/w
 5. Sign in to the app with the email one-time-code flow.
 6. Start the app with `npm run dev`.
 7. Open Settings, click Connect Strava, approve `read` and `activity:read_all`, then return to the app.
-8. Click Import latest Strava runs from Settings or Workouts.
+8. Click Import last 56 days from Strava from Settings or Workouts.
 
 Manual test expectations:
 
 - Running activities with sport type `Run`, `TrailRun`, or `VirtualRun` can import.
 - Rides, swims, walks, hikes, strength workouts, and unknown sport types are skipped.
-- Runs before the active plan start are skipped as before-plan.
-- A day that already has a manual logged workout is skipped as already logged.
 - Already imported Strava activities are skipped as duplicates.
+- Imported runs are saved with no race goal, training plan, or planned workout link.
+- Imported runs are not scored and do not trigger plan adjustment.
 - The import summary lists each pulled Strava activity with name, date, distance, average pace, and status.
 
 ## Strava Webhook Notes

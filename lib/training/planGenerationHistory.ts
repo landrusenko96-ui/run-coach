@@ -25,6 +25,7 @@ import type {
   Profile,
   RaceGoal,
   RecentTrainingWeekInput,
+  RunnerProfile,
 } from "../../types/training.ts";
 
 type SupabaseServerClient = Awaited<
@@ -32,7 +33,7 @@ type SupabaseServerClient = Awaited<
 >;
 
 type BuildHistorySummaryInput = {
-  profile: Profile;
+  profile: RunnerProfile;
   appLoggedWorkouts: LoggedWorkout[];
   importedStravaWorkouts?: LoggedWorkout[];
   canonicalWorkouts?: LoggedWorkout[];
@@ -45,7 +46,7 @@ type BuildHistorySummaryInput = {
 
 export type ImportMissingStravaHistoryInput = {
   userId: string;
-  profile: Profile;
+  profile: RunnerProfile;
   raceGoal: RaceGoal;
   appLoggedWorkouts: LoggedWorkout[];
   stravaActivities: StravaSummaryActivity[];
@@ -758,7 +759,7 @@ function buildEmptyWeeks(window: {
   return weeks;
 }
 
-function getManualHistoryWeeks(profile: Profile): RecentTrainingWeekInput[] {
+function getManualHistoryWeeks(profile: RunnerProfile): RecentTrainingWeekInput[] {
   const manualHistory = profile.manual_six_week_history;
 
   if (!Array.isArray(manualHistory)) {

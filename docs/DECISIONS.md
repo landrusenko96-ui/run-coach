@@ -1,5 +1,27 @@
 # Decisions
 
+## 2026-06-02 — Reset Setup Inputs Before Rebuilding Plan Generation
+
+Decision:
+Remove active profile, race-goal, and plan-generation setup inputs from the UI
+and prepare a destructive local migration that drops those setup columns. Keep
+`profiles` as a hidden user-owned FK anchor.
+
+Reason:
+The previous input model and plan generator became too complex and too
+conservative. Resetting the setup surface creates room to rebuild structured,
+useful inputs intentionally.
+
+Status:
+Plan generation is disabled through the API and UI. Existing saved plans,
+workout logging, plan adjustment, Garmin export, Intervals.icu export, Strava
+OAuth, and Strava webhooks remain in place where possible.
+
+Implementation rule:
+Strava import is plan-independent during the reset. It imports the last 56 days
+of valid run activities as unlinked `logged_workouts`, deduplicates by Strava
+activity ID, and does not score, evaluate, match, or adjust plans.
+
 ## 2026-05-31 — Requested Goal Override Uses Traceable Guardrails
 
 Decision:

@@ -1,27 +1,48 @@
 # Plan Generator Logic Reference
 
-This document describes the current Run.B*tch.app initial plan generator as of
-Milestone 13 Change 5. It is written for external review and third-party
-analysis. It describes the deterministic rule engine, its data flow,
-assumptions, safety rules, known limits, and app contracts.
+This document describes the Run.B*tch.app plan generator contracts and preserves
+the retired v1 rule-engine reference.
 
-The generator is treated as feature-complete for the current product state. It
-is not an AI generator. It is a deterministic, TypeScript rule engine designed
-to preserve the existing app loop:
+Current active status:
+
+- `/lib/training/planGenerator.ts` is now a small public facade.
+- Active plan generation is temporarily disabled while setup inputs are rebuilt.
+- `POST /api/training-plans/generate` authenticates the user, then returns a
+  clear disabled response instead of generating or saving a plan.
+- `/lib/training/generatorV2` remains in the repo as a skeleton reference. It
+  can create valid placeholder plans with rest, easy, and long-run rows only,
+  but the UI and route no longer call it.
+- The retired v1 rule engine is preserved at
+  `/lib/training/legacy/planGenerator.legacy.ts` for reference and regression
+  tests.
+- The real v2 coaching algorithm is not implemented yet.
+- Profile, race-goal, and plan-setup inputs have been reset. `profiles` is now
+  treated as a hidden user-owned anchor for foreign keys.
+- Strava import remains active and imports the last 56 days of run activities as
+  unlinked workout logs. It does not evaluate, score, match, or adjust plans.
+
+The intended product loop is preserved for the rebuild, but plan creation is
+currently paused:
 
 ```text
-Profile -> Race goal -> Generate plan -> View/export workouts -> Log workouts -> Score -> Adjust future plan
+Hidden profile anchor -> Strava import / workout logs -> Existing plan display/export/logging
 ```
 
 ## Source Files
 
 Core generation files:
 
-- `/lib/training/planGenerator.ts`: public generator entrypoint, input
-  normalization, phase/load planning, weekly layout, safety enforcement,
-  output rows, and persisted metadata.
+- `/lib/training/planGenerator.ts`: public generator facade that exports
+  `generateTrainingPlan`, `evaluatePlanGoalAdjustment`, and
+  `buildDefaultTrainingPlanName`.
+- `/lib/training/generatorV2`: active v2 skeleton modules for input
+  normalization, placeholder capability/load estimates, simple day assignment,
+  basic workout prescription, a minimal safety pass, and persisted metadata.
+- `/lib/training/legacy/planGenerator.legacy.ts`: retired v1 rule engine kept
+  for reference and legacy regression coverage.
 - `/lib/training/trainingEvidence.ts`: six-week history and fitness evidence
-  analyzer.
+  analyzer. The v2 skeleton accepts history inputs for API compatibility but
+  does not use this evidence yet.
 - `/lib/training/workoutLibrary.ts`: internal workout subtype library,
   variable-based prescription resolver, structured workout builder.
 - `/lib/training/physiology.ts`: optional advanced physiology inputs, HR/power
@@ -29,19 +50,20 @@ Core generation files:
 - `/lib/training/loadRisk.ts`: intensity-bucket mapping, weekly intensity
   summaries, cap flags, and whole-plan intensity summaries.
 - `/lib/training/planGenerationHistory.ts`: 42-day history-window assembly from
-  app logs, Strava-imported logs, and manual fallback.
+  app logs, Strava-imported logs, and manual fallback. This is reference logic
+  while plan inputs are reset.
 - `/lib/strava/activityEvidence.ts`: Strava detail/stream evidence adapter for
   pace fade, HR drift, power/elevation availability, achievements, PR signals,
   workout markers, and effort hints.
-- `/app/api/training-plans/generate/route.ts`: server route that assembles
-  history, handles Strava history enrichment/import, evaluates unrealistic
-  goals, saves the plan, and returns warnings/history audit data.
+- `/app/api/training-plans/generate/route.ts`: disabled server route that keeps
+  the public response shape but does not generate plans during the input reset.
 
 Primary tests:
 
-- `/tests/planGenerator.test.mjs`: focused generator behavior tests.
+- `/tests/planGenerator.test.mjs`: active v2 skeleton contract tests.
+- `/tests/legacyPlanGenerator.test.mjs`: retired v1 behavior tests.
 - `/tests/planGeneratorConformance.test.mjs`: Milestone 12L spec-conformance
-  matrix and regression harness.
+  matrix and regression harness for the retired v1 generator.
 - `/tests/workoutLibrary.test.mjs`: subtype mapping, prescription variables,
   and structured workout safety.
 - `/tests/planGeneratorConformance.test.mjs`: also verifies physiology target
@@ -108,35 +130,19 @@ POST /api/training-plans/generate
 The route:
 
 - authenticates the user;
-- loads the active profile and race goal;
-- checks whether an active plan already exists and asks for confirmation before
-  replacing it;
-- builds a 42-day history window;
-- queries app `logged_workouts` first;
-- in auto mode, checks Strava after replacement confirmation even when app logs
-  already cover all six weeks;
-- if Strava is connected, fetches eligible Strava runs from the last 42 days;
-- fetches Strava detail and stream evidence for eligible six-week run
-  activities where available;
-- merges app logs and Strava evidence into one canonical six-week evidence set;
-- imports non-duplicate valid Strava runs as unlinked history logs
-  (`training_plan_id = null`, `planned_workout_id = null`);
-- stores Strava audit rows and enriched raw/evidence JSON without overwriting
-  linked workout IDs;
-- skips duplicates, non-runs, invalid runs, and activities outside the window;
-- preserves app log identity, planned-workout linkage, notes, and RPE when a
-  Strava activity matches an existing app log, while attaching Strava
-  detail/stream evidence for generation;
-- if Strava is not connected and history is incomplete, asks for Strava or
-  manual history;
-- uses manual six-week history stored on the profile only for weeks still
-  uncovered after app and Strava evidence are merged;
-- evaluates whether the requested goal is not credible before saving;
-- if the goal is not credible, returns a suggested replacement and waits for
-  confirmation;
-- on confirmation, recomputes the suggested goal server-side and generates with
-  that target without editing the saved race goal row;
-- saves the plan and workouts only after confirmation rules pass.
+- returns `success: false` with the message `Plan generation is temporarily
+  disabled while setup inputs are being rebuilt.`;
+- does not load profile inputs, race-goal inputs, app workout history, Strava
+  history, readiness metadata, or save any plan rows.
+
+Strava import is now separate from plan generation:
+
+- manual import uses `POST /api/strava/import`;
+- the route imports the last 56 days of Strava activities;
+- duplicate detection is based on saved Strava activity IDs only;
+- valid runs are saved as `logged_workouts` with `race_goal_id`,
+  `training_plan_id`, and `planned_workout_id` set to `null`;
+- no scoring, workout evaluation, plan matching, or plan adjustment is run.
 
 ## Normalized Internal Model
 
@@ -524,10 +530,10 @@ Current race pace estimate:
 - penalizes weak confidence;
 - penalizes poor/cautious durability.
 
-Historical race context:
+Legacy v1 historical race context:
 
-- previous marathon and half-marathon history fields are parsed for plausible
-  finish times;
+- retired previous marathon and half-marathon profile text fields were parsed
+  for plausible finish times;
 - a same-distance result is not treated as proof of current fitness;
 - when recent running coverage is adequate, injury/current decline signals are
   absent, and recent volume is at least 20 km/week, a recent or undated
@@ -1174,8 +1180,6 @@ Weekly summaries include:
 - Missing max session durations are treated as uncapped.
 - Missing six-week history falls back to profile fields or conservative
   defaults.
-- Race-history text is parsed as historical capability context where possible,
-  but it is not treated as current proof of fitness.
 - Strava data is useful evidence but not definitive proof of maximal ability.
 - Power evidence and saved power zones are supporting signals and optional
   workout guidance, not a replacement for pace-based export targets.
@@ -1251,7 +1255,7 @@ Tolerated remaining gaps:
 - persisted fueling/nutrition strategy;
 - true double-run scheduling;
 - adjustment logic understanding rich workout subtypes and weekly caps;
-- richer race-history parsing.
+- richer structured race-history inputs.
 
 These gaps are intentional current-product limits, not blockers for treating
 the initial plan generator as complete.

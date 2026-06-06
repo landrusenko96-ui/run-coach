@@ -2,16 +2,9 @@ import {
   fetchExistingStravaImportIds,
   saveStravaActivity,
 } from "../db/stravaActivities.ts";
+import { saveLoggedWorkout } from "../db/workouts.ts";
 import { createServiceRoleClient } from "../supabase/serviceRole.ts";
-import { saveLoggedWorkoutWithCompletion } from "../training/workoutLogging.ts";
-import type {
-  LoggedWorkout,
-  PlannedWorkout,
-  Profile,
-  RaceGoal,
-  TrainingPlan,
-  WorkoutEvaluation,
-} from "../../types/index.ts";
+import type { Profile } from "../../types/index.ts";
 import type {
   StravaImportActivityResult,
   StravaImportResponse,
@@ -21,7 +14,7 @@ import {
   type FetchWebhookStravaActivityResult,
 } from "./fetchWebhookStravaActivity.ts";
 import {
-  importSingleStravaActivityForActivePlan,
+  importSingleStravaActivity,
   type ImportSingleStravaActivityInput,
 } from "./importRuns.ts";
 
@@ -60,11 +53,6 @@ type StravaWebhookEventRow = {
 
 type ActiveImportContext = {
   profile: Profile;
-  raceGoal: RaceGoal;
-  plan: TrainingPlan;
-  plannedWorkouts: PlannedWorkout[];
-  loggedWorkouts: LoggedWorkout[];
-  workoutEvaluations: WorkoutEvaluation[];
 };
 
 type FinishWebhookEventInput = {
@@ -145,9 +133,9 @@ type WebhookProcessingDependencies = {
     },
   ) => Promise<ActiveImportContext>;
   fetchExistingImportIds: typeof fetchExistingStravaImportIds;
-  importSingleActivity: typeof importSingleStravaActivityForActivePlan;
+  importSingleActivity: typeof importSingleStravaActivity;
   saveStravaActivity: typeof saveStravaActivity;
-  saveLoggedWorkoutWithCompletion: typeof saveLoggedWorkoutWithCompletion;
+  saveLoggedWorkout: typeof saveLoggedWorkout;
 };
 
 type SkippedActivityWebhookEventRow = {
@@ -161,8 +149,6 @@ const SKIPPED_ACTIVITY_ACTIONS = [
   "skipped_duplicate",
   "skipped_non_run",
   "skipped_invalid",
-  "skipped_before_plan_start",
-  "skipped_already_logged",
 ];
 
 class SafeWebhookProcessingError extends Error {
@@ -480,56 +466,15 @@ async function loadImportContext(input: {
   supabase: WebhookProcessingSupabaseClient;
   userId: string;
 }): Promise<ActiveImportContext> {
-  const [
-    profiles,
-    raceGoals,
-    trainingPlans,
-    workouts,
-  ] = await Promise.all([
-    import("../db/profiles.ts"),
-    import("../db/raceGoals.ts"),
-    import("../db/trainingPlans.ts"),
-    import("../db/workouts.ts"),
-  ]);
+  const profiles = await import("../db/profiles.ts");
   const dbOptions = {
     supabase: input.supabase,
     userId: input.userId,
   };
-  const profile = await profiles.fetchFirstProfile(dbOptions);
-
-  if (!profile) {
-    throw new SafeWebhookProcessingError(
-      "Create and save a Profile before importing Strava runs.",
-    );
-  }
-
-  const activePlan = await trainingPlans.fetchActiveTrainingPlanWithWorkouts(
-    profile.id,
-    dbOptions,
-  );
-
-  if (!activePlan) {
-    throw new SafeWebhookProcessingError(
-      "Generate or select an active training plan before importing Strava runs.",
-    );
-  }
-
-  const [raceGoal, loggedWorkouts, workoutEvaluations] = await Promise.all([
-    raceGoals.fetchRaceGoalById(activePlan.plan.race_goal_id, dbOptions),
-    workouts.fetchLoggedWorkoutsForTrainingPlan(activePlan.plan.id, dbOptions),
-    workouts.fetchWorkoutEvaluationsForTrainingPlan(
-      activePlan.plan.id,
-      dbOptions,
-    ),
-  ]);
+  const profile = await profiles.fetchOrCreateHiddenProfile(dbOptions);
 
   return {
     profile,
-    raceGoal,
-    plan: activePlan.plan,
-    plannedWorkouts: activePlan.workouts,
-    loggedWorkouts,
-    workoutEvaluations,
   };
 }
 
@@ -544,9 +489,9 @@ const defaultDependencies: WebhookProcessingDependencies = {
   fetchWebhookActivity: fetchWebhookStravaActivity,
   loadImportContext,
   fetchExistingImportIds: fetchExistingStravaImportIds,
-  importSingleActivity: importSingleStravaActivityForActivePlan,
+  importSingleActivity: importSingleStravaActivity,
   saveStravaActivity,
-  saveLoggedWorkoutWithCompletion,
+  saveLoggedWorkout,
 };
 
 function getDependencies(
@@ -604,25 +549,14 @@ async function processActivityCreateEvent(input: {
   const importResult = await input.dependencies.importSingleActivity({
     userId: fetchResult.userId,
     profile: importContext.profile,
-    raceGoal: importContext.raceGoal,
-    plan: importContext.plan,
-    plannedWorkouts: importContext.plannedWorkouts,
-    loggedWorkouts: importContext.loggedWorkouts,
-    workoutEvaluations: importContext.workoutEvaluations,
     activity: fetchResult.activity,
     dependencies: {
       isDuplicate: async (stravaActivityId) =>
         existingActivityIds.has(stravaActivityId),
-      saveLoggedWorkoutWithCompletion: (loggedWorkoutInput) =>
-        input.dependencies.saveLoggedWorkoutWithCompletion({
-          profile: importContext.profile,
-          raceGoal: importContext.raceGoal,
-          plan: importContext.plan,
-          ...loggedWorkoutInput,
-          db: {
-            supabase: input.supabase,
-            userId: fetchResult.userId,
-          },
+      saveLoggedWorkout: (loggedWorkoutInput) =>
+        input.dependencies.saveLoggedWorkout(loggedWorkoutInput, {
+          supabase: input.supabase,
+          userId: fetchResult.userId,
         }),
       saveStravaActivity: async (stravaActivity) => {
         await input.dependencies.saveStravaActivity(

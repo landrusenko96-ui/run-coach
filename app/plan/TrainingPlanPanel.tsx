@@ -1,10 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { fetchRecentPlanAdjustmentsForTrainingPlan } from "@/lib/db/planAdjustments";
-import { fetchFirstProfile } from "@/lib/db/profiles";
-import { fetchActiveRaceGoal } from "@/lib/db/raceGoals";
+import { fetchOrCreateHiddenProfile } from "@/lib/db/profiles";
 import {
   activateTrainingPlan,
   fetchPlannedWorkouts,
@@ -18,12 +16,6 @@ import {
   formatAdjustmentTypeLabel,
   formatAffectedWorkoutLabels,
 } from "@/lib/training/planAdjustmentDisplay";
-import { buildDefaultTrainingPlanName } from "@/lib/training/planGenerator";
-import {
-  getLatestAllowedPlanStartDate,
-  getLocalDateText,
-  validatePlanStartDate,
-} from "@/lib/training/planStart";
 import type {
   PlanAdjustment,
   GarminBulkMaintenanceExecuteResponse,
@@ -33,13 +25,8 @@ import type {
   GarminBulkPublishWindowDays,
   GarminBulkPublishWorkoutsResponse,
   GarminPlanDeleteCleanupMode,
-  GenerateTrainingPlanApiResponse,
-  PlanGenerationGoalOverrideAction,
-  PlanGoalAdjustmentSuggestion,
   PlannedWorkout,
-  PlanGenerationHistorySummary,
   Profile,
-  RaceGoal,
   TrainingPlan,
   WorkoutStep,
 } from "@/types";
@@ -47,14 +34,12 @@ import type {
 type LoadStatus =
   | "loading"
   | "ready"
-  | "generating"
   | "activating"
   | "deleting"
   | "error";
 
 type PlansState = {
   profile: Profile | null;
-  raceGoal: RaceGoal | null;
   plans: TrainingPlan[];
   activePlan: TrainingPlan | null;
   workouts: PlannedWorkout[];
@@ -95,7 +80,6 @@ type GarminBridgeStatusResponse = {
 
 const emptyState: PlansState = {
   profile: null,
-  raceGoal: null,
   plans: [],
   activePlan: null,
   workouts: [],
@@ -240,18 +224,6 @@ function formatOptionalLabel(value: string | null | undefined): string {
   return value ? formatLabel(value) : "Not recorded";
 }
 
-function formatFinishTime(totalSeconds: number): string {
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  }
-
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
 function formatWeekRange(startWeek: number | null, endWeek: number | null): string {
   if (startWeek === null || endWeek === null) {
     return "Not recorded";
@@ -297,16 +269,11 @@ function buildPlannedWorkoutById(
 
 function buildDefaultMessage(input: {
   profile: Profile;
-  raceGoal: RaceGoal | null;
   plans: TrainingPlan[];
   activePlan: TrainingPlan | null;
 }): string {
-  if (!input.raceGoal) {
-    return "Create and save a Race Goal before generating a new plan.";
-  }
-
   if (input.plans.length === 0) {
-    return "No training plan has been generated yet.";
+    return "No saved plans. Plan generation is temporarily disabled while setup inputs are being rebuilt.";
   }
 
   if (!input.activePlan) {
@@ -559,272 +526,6 @@ function StructuredWorkoutPreview({ workout }: { workout: PlannedWorkout }) {
         <StructuredWorkoutStepList steps={structuredWorkout.steps ?? []} />
       </div>
     </div>
-  );
-}
-
-function PlanGenerationHistorySummaryCard({
-  summary,
-  isBusy,
-  canGeneratePlan,
-  onUseManualHistory,
-}: {
-  summary: PlanGenerationHistorySummary;
-  isBusy: boolean;
-  canGeneratePlan: boolean;
-  onUseManualHistory: () => void;
-}) {
-  return (
-    <section className="rounded-md border border-slate-200 bg-white p-6">
-      <h2 className="text-base font-medium text-slate-950">
-        Plan history audit
-      </h2>
-      <p className="mt-1 text-sm text-slate-600">{summary.message}</p>
-
-      <dl className="mt-4 grid gap-3 text-sm md:grid-cols-5">
-        <div className="rounded-md border border-slate-200 p-3">
-          <dt className="font-medium text-slate-700">Window</dt>
-          <dd className="mt-1 text-slate-600">
-            {formatDate(summary.window_start_date)} to{" "}
-            {formatDate(summary.window_end_date)}
-          </dd>
-        </div>
-        <div className="rounded-md border border-slate-200 p-3">
-          <dt className="font-medium text-slate-700">Coverage</dt>
-          <dd className="mt-1 text-slate-600">{formatLabel(summary.coverage)}</dd>
-        </div>
-        <div className="rounded-md border border-slate-200 p-3">
-          <dt className="font-medium text-slate-700">App runs</dt>
-          <dd className="mt-1 text-slate-600">
-            {summary.app_workouts_used.length}
-          </dd>
-        </div>
-        <div className="rounded-md border border-slate-200 p-3">
-          <dt className="font-medium text-slate-700">Strava imported</dt>
-          <dd className="mt-1 text-slate-600">
-            {summary.strava_workouts_imported.length}
-          </dd>
-        </div>
-        <div className="rounded-md border border-slate-200 p-3">
-          <dt className="font-medium text-slate-700">Strava merged</dt>
-          <dd className="mt-1 text-slate-600">
-            {summary.strava_workouts_merged.length}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="mt-4 grid gap-2 md:grid-cols-6">
-        {summary.weeks.map((week, index) => (
-          <div
-            key={`${week.week_start_date}-${index}`}
-            className="rounded-md border border-slate-200 p-3 text-sm"
-          >
-            <div className="font-medium text-slate-950">Week {index + 1}</div>
-            <div className="mt-1 text-xs text-slate-500">
-              {week.week_start_date} to {week.week_end_date}
-            </div>
-            <div className="mt-2 text-slate-700">
-              {week.run_count} run{week.run_count === 1 ? "" : "s"}
-            </div>
-            <div className="text-slate-700">{week.distance_km} km</div>
-            <div className="text-xs text-slate-500">
-              {formatLabel(week.source)}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {summary.strava_workouts_skipped.length > 0 ? (
-        <details className="mt-4 rounded-md border border-slate-200 p-3 text-sm text-slate-700">
-          <summary className="cursor-pointer font-medium text-slate-900">
-            Strava skipped activities ({summary.strava_workouts_skipped.length})
-          </summary>
-          <ul className="mt-3 list-disc space-y-1 pl-5">
-            {summary.strava_workouts_skipped.slice(0, 20).map((activity) => (
-              <li key={activity.strava_activity_id}>
-                {activity.date}: {activity.name} ({activity.reason})
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-
-      {summary.strava_workouts_merged.length > 0 ? (
-        <details className="mt-4 rounded-md border border-slate-200 p-3 text-sm text-slate-700">
-          <summary className="cursor-pointer font-medium text-slate-900">
-            Strava merged evidence ({summary.strava_workouts_merged.length})
-          </summary>
-          <ul className="mt-3 list-disc space-y-1 pl-5">
-            {summary.strava_workouts_merged.slice(0, 20).map((workout) => (
-              <li key={`${workout.id}-${workout.merged_strava_activity_id}`}>
-                {workout.workout_date}: {workout.name}
-                {workout.merge_reason ? ` (${workout.merge_reason})` : ""}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-
-      {summary.needs_strava_connection || summary.needs_manual_history ? (
-        <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          {summary.needs_strava_connection ? (
-            <p>
-              Connect Strava from the Workouts page, then generate again to let
-              the server import missing six-week runs.
-            </p>
-          ) : null}
-          {summary.needs_manual_history ? (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <Link className="font-medium underline" href="/profile">
-                Fill manual history on Profile
-              </Link>
-              <button
-                className="rounded-md bg-amber-900 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-amber-300"
-                disabled={isBusy || !canGeneratePlan}
-                onClick={onUseManualHistory}
-                type="button"
-              >
-                Generate from manual history
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function GoalAdjustmentConfirmationCard({
-  suggestion,
-  isBusy,
-  canGeneratePlan,
-  onConfirm,
-  onKeepRequested,
-}: {
-  suggestion: PlanGoalAdjustmentSuggestion;
-  isBusy: boolean;
-  canGeneratePlan: boolean;
-  onConfirm: () => void;
-  onKeepRequested: () => void;
-}) {
-  const trace = suggestion.decisionTrace;
-  const estimate = trace.selected_fitness_estimate;
-  const feasibility = trace.goal_feasibility;
-  const anchorCandidateCount = trace.fitness_anchor_candidates.length;
-  const selectedAnchor = trace.fitness_anchor_candidates.find(
-    (candidate) => candidate.selected,
-  );
-
-  return (
-    <section className="rounded-md border border-amber-200 bg-amber-50 p-6 text-sm text-amber-950">
-      <h2 className="text-base font-medium">Goal needs adjustment</h2>
-      <p className="mt-2">{suggestion.reason}</p>
-
-      <dl className="mt-4 grid gap-3 md:grid-cols-4">
-        <div className="rounded-md border border-amber-200 bg-white/70 p-3">
-          <dt className="font-medium">Requested</dt>
-          <dd className="mt-1">{formatFinishTime(suggestion.originalTargetFinishTimeSec)}</dd>
-        </div>
-        <div className="rounded-md border border-amber-200 bg-white/70 p-3">
-          <dt className="font-medium">Suggested</dt>
-          <dd className="mt-1">{formatFinishTime(suggestion.suggestedTargetFinishTimeSec)}</dd>
-        </div>
-        <div className="rounded-md border border-amber-200 bg-white/70 p-3">
-          <dt className="font-medium">Current estimate</dt>
-          <dd className="mt-1">{formatFinishTime(suggestion.currentEstimatedFinishTimeSec)}</dd>
-        </div>
-        <div className="rounded-md border border-amber-200 bg-white/70 p-3">
-          <dt className="font-medium">Confidence</dt>
-          <dd className="mt-1">
-            {formatLabel(suggestion.feasibilityRating)} /{" "}
-            {formatLabel(suggestion.fitnessConfidence)}
-          </dd>
-        </div>
-      </dl>
-
-      <details className="mt-4 rounded-md border border-amber-200 bg-white/70 p-3">
-        <summary className="cursor-pointer font-medium">
-          Why the app suggested this
-        </summary>
-        <dl className="mt-3 grid gap-3 md:grid-cols-3">
-          <div>
-            <dt className="font-medium">Six-week base</dt>
-            <dd>
-              {trace.six_week_load.avg_km_6w} km/week,{" "}
-              {trace.six_week_load.runs_per_week_6w} runs/week, longest run{" "}
-              {trace.six_week_load.longest_run_6w} km
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium">Fitness anchor</dt>
-            <dd>
-              {selectedAnchor
-                ? `${formatLabel(selectedAnchor.classification)} on ${selectedAnchor.workout_date}`
-                : "No max-effort anchor selected"}
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium">Historical context</dt>
-            <dd>
-              {trace.historical_capability
-                ? `${formatFinishTime(trace.historical_capability.finish_time_sec)} ${
-                    trace.historical_capability.applied_as_cap
-                      ? "used as capability context"
-                      : "not used as a cap"
-                  }`
-                : "No parseable same-distance result"}
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium">Estimate formula</dt>
-            <dd>
-              Threshold {formatPace(estimate.estimated_threshold_pace_sec_per_km)}
-              {" "}x marathon/load penalties ={" "}
-              {formatPace(estimate.current_race_pace_sec_per_km)}
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium">Required improvement</dt>
-            <dd>
-              {feasibility.required_improvement_pct ?? 0}% from current estimate
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium">Anchor audit</dt>
-            <dd>{anchorCandidateCount} recent run candidates inspected</dd>
-          </div>
-        </dl>
-        {feasibility.previous_marathon_ignored_reason ? (
-          <p className="mt-3">
-            Historical result note: {feasibility.previous_marathon_ignored_reason}
-          </p>
-        ) : null}
-        {suggestion.keepRequestedGoalBlockReason ? (
-          <p className="mt-3 font-medium">
-            Requested-goal override is blocked:{" "}
-            {suggestion.keepRequestedGoalBlockReason}
-          </p>
-        ) : null}
-      </details>
-
-      <div className="mt-4 flex flex-wrap gap-3">
-        <button
-          className="rounded-md bg-amber-900 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-amber-300"
-          disabled={isBusy || !canGeneratePlan}
-          onClick={onConfirm}
-          type="button"
-        >
-          Generate with suggested goal
-        </button>
-        <button
-          className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-900 disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={isBusy || !suggestion.keepRequestedGoalAllowed}
-          onClick={onKeepRequested}
-          type="button"
-        >
-          Keep requested goal
-        </button>
-      </div>
-    </section>
   );
 }
 
@@ -1143,25 +844,6 @@ export function TrainingPlanPanel() {
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [message, setMessage] = useState<string | null>(null);
   const [plansState, setPlansState] = useState<PlansState>(emptyState);
-  const [showReplaceConfirmation, setShowReplaceConfirmation] =
-    useState(false);
-  const [generationAssumptions, setGenerationAssumptions] = useState<string[]>(
-    [],
-  );
-  const [generationWarnings, setGenerationWarnings] = useState<string[]>([]);
-  const [generationHistorySummary, setGenerationHistorySummary] =
-    useState<PlanGenerationHistorySummary | null>(null);
-  const [goalAdjustmentSuggestion, setGoalAdjustmentSuggestion] =
-    useState<PlanGoalAdjustmentSuggestion | null>(null);
-  const [pendingGoalAdjustmentRequest, setPendingGoalAdjustmentRequest] =
-    useState<{
-      replaceActivePlan: boolean;
-      historyMode: "auto" | "manual";
-    } | null>(null);
-  const [planNameInput, setPlanNameInput] = useState("");
-  const [planStartDateInput, setPlanStartDateInput] = useState(() =>
-    getLocalDateText(),
-  );
   const [isPlanPickerOpen, setIsPlanPickerOpen] = useState(false);
   const [pendingDeletePlanId, setPendingDeletePlanId] = useState<string | null>(
     null,
@@ -1218,19 +900,8 @@ export function TrainingPlanPanel() {
 
   const loadPlans = useCallback(async (successMessage?: string) => {
     try {
-      const profile = await fetchFirstProfile();
-
-      if (!profile) {
-        setPlansState(emptyState);
-        setMessage(successMessage ?? "Create and save a Profile first.");
-        setStatus("ready");
-        return;
-      }
-
-      const [raceGoal, plans] = await Promise.all([
-        fetchActiveRaceGoal(profile.id),
-        fetchTrainingPlans(profile.id),
-      ]);
+      const profile = await fetchOrCreateHiddenProfile();
+      const plans = await fetchTrainingPlans(profile.id);
       const activePlan = plans.find((plan) => plan.status === "active") ?? null;
       let workouts: PlannedWorkout[] = [];
       let planAdjustments: PlanAdjustment[] = [];
@@ -1244,7 +915,6 @@ export function TrainingPlanPanel() {
 
       setPlansState({
         profile,
-        raceGoal,
         plans,
         activePlan,
         workouts,
@@ -1256,7 +926,6 @@ export function TrainingPlanPanel() {
         successMessage ??
           buildDefaultMessage({
             profile,
-            raceGoal,
             plans,
             activePlan,
           }),
@@ -1280,128 +949,10 @@ export function TrainingPlanPanel() {
     void Promise.resolve().then(() => loadGarminBridgeStatus());
   }, [loadGarminBridgeStatus]);
 
-  async function requestGeneratedPlan(input: {
-    replaceActivePlan: boolean;
-    historyMode: "auto" | "manual";
-    acceptSuggestedRealisticGoal: boolean;
-    goalOverrideAction?: PlanGenerationGoalOverrideAction;
-  }): Promise<GenerateTrainingPlanApiResponse> {
-    const response = await fetch("/api/training-plans/generate", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        planName: planNameInput,
-        replaceActivePlan: input.replaceActivePlan,
-        startDate: planStartDateInput,
-        historyMode: input.historyMode,
-        acceptSuggestedRealisticGoal: input.acceptSuggestedRealisticGoal,
-        goalOverrideAction:
-          input.goalOverrideAction ??
-          (input.acceptSuggestedRealisticGoal ? "use_suggested" : "none"),
-      }),
-    });
-    const result = (await response.json()) as GenerateTrainingPlanApiResponse;
-
-    return result;
-  }
-
-  async function handleGeneratePlan(
-    replaceActivePlan: boolean,
-    historyMode: "auto" | "manual" = "auto",
-    acceptSuggestedRealisticGoal = false,
-    goalOverrideAction: PlanGenerationGoalOverrideAction =
-      acceptSuggestedRealisticGoal ? "use_suggested" : "none",
-  ) {
-    const activeRaceGoal = plansState.raceGoal;
-
-    if (!activeRaceGoal) {
-      setStatus("error");
-      setMessage("Create and save an active Race Goal before generating a plan.");
-      return;
-    }
-
-    const startDateValidationMessage = validatePlanStartDate({
-      startDateText: planStartDateInput,
-      raceDateText: activeRaceGoal.race_date,
-      raceDistance: activeRaceGoal.distance,
-    });
-
-    if (startDateValidationMessage) {
-      setStatus("error");
-      setMessage(startDateValidationMessage);
-      return;
-    }
-
-    setStatus("generating");
-    setMessage("Generating and saving your training plan...");
-    setShowReplaceConfirmation(false);
-    setIsPlanPickerOpen(false);
-    setPendingDeletePlanId(null);
-    setGenerationAssumptions([]);
-    setGenerationWarnings([]);
-    setGenerationHistorySummary(null);
-    setGoalAdjustmentSuggestion(null);
-    setPendingGoalAdjustmentRequest(null);
-
-    let result: GenerateTrainingPlanApiResponse;
-
-    try {
-      result = await requestGeneratedPlan({
-        replaceActivePlan,
-        historyMode,
-        acceptSuggestedRealisticGoal,
-        goalOverrideAction,
-      });
-    } catch (error) {
-      setStatus("error");
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not generate and save the training plan.",
-      );
-      return;
-    }
-
-    setGenerationHistorySummary(result.historySummary);
-
-    if (result.needsConfirmation) {
-      setStatus("ready");
-      setMessage(result.message);
-      setShowReplaceConfirmation(true);
-      return;
-    }
-
-    if (result.needsGoalAdjustmentConfirmation && result.goalAdjustmentSuggestion) {
-      setStatus("ready");
-      setMessage(result.message);
-      setGoalAdjustmentSuggestion(result.goalAdjustmentSuggestion);
-      setPendingGoalAdjustmentRequest({
-        replaceActivePlan,
-        historyMode,
-      });
-      return;
-    }
-
-    if (!result.success) {
-      setStatus("error");
-      setMessage(result.message);
-      return;
-    }
-
-    await loadPlans(result.message);
-    setPlanNameInput("");
-    setGenerationAssumptions(result.assumptions);
-    setGenerationWarnings(result.warnings);
-    setGenerationHistorySummary(result.historySummary);
-  }
-
   async function handleActivatePlan(trainingPlanId: string) {
     if (
       !trainingPlanId ||
       trainingPlanId === plansState.activePlan?.id ||
-      status === "generating" ||
       status === "deleting"
     ) {
       return;
@@ -1418,7 +969,6 @@ export function TrainingPlanPanel() {
 
     setStatus("activating");
     setMessage(`Activating ${selectedPlan.name}...`);
-    setShowReplaceConfirmation(false);
     setIsPlanPickerOpen(false);
     setPendingDeletePlanId(null);
 
@@ -1436,11 +986,10 @@ export function TrainingPlanPanel() {
   }
 
   async function handleStartDeletePlan(trainingPlan: TrainingPlan) {
-    if (status === "generating" || status === "activating" || deletingPlanId) {
+    if (status === "activating" || deletingPlanId) {
       return;
     }
 
-    setShowReplaceConfirmation(false);
     setPendingDeletePlanId(trainingPlan.id);
 
     if (deletePreviews[trainingPlan.id]) {
@@ -1769,9 +1318,7 @@ export function TrainingPlanPanel() {
     );
   }
 
-  const { profile, raceGoal, plans, activePlan, workouts, planAdjustments } =
-    plansState;
-  const isGenerating = status === "generating";
+  const { profile, plans, activePlan, workouts, planAdjustments } = plansState;
   const isActivating = status === "activating";
   const isDeleting = status === "deleting";
   const isGarminBulkBusy =
@@ -1779,40 +1326,17 @@ export function TrainingPlanPanel() {
   const isGarminMaintenanceBusy =
     garminMaintenancePreviewing !== null || garminMaintenanceExecuting;
   const isBusy =
-    isGenerating ||
     isActivating ||
     isDeleting ||
     isGarminBulkBusy ||
     isGarminMaintenanceBusy;
   const isGarminBridgeConfigured = garminBridgeStatus?.enabled === true;
-  const todayDateText = getLocalDateText();
-  const latestAllowedPlanStartDate = raceGoal
-    ? getLatestAllowedPlanStartDate(raceGoal.race_date, raceGoal.distance)
-    : "";
-  const planStartValidationMessage = raceGoal
-    ? validatePlanStartDate({
-        startDateText: planStartDateInput,
-        raceDateText: raceGoal.race_date,
-        raceDistance: raceGoal.distance,
-        todayDateText,
-      })
-    : null;
-  const canShowGenerationControls = Boolean(profile && raceGoal);
-  const canGeneratePlan = Boolean(
-    profile && raceGoal && !planStartValidationMessage,
-  );
   const weeklyWorkoutGroups = groupWorkoutsByWeek(workouts);
   const plannedWorkoutById = buildPlannedWorkoutById(workouts);
   const planChangingAdjustments =
     filterPlanChangingAdjustments(planAdjustments).slice(0, 10);
-  const visibleGenerationWarnings =
-    generationWarnings.length > 0
-      ? generationWarnings
-      : activePlan?.generation_warnings ?? [];
-  const visibleGenerationAssumptions =
-    generationAssumptions.length > 0
-      ? generationAssumptions
-      : activePlan?.generation_assumptions ?? [];
+  const visibleGenerationWarnings = activePlan?.generation_warnings ?? [];
+  const visibleGenerationAssumptions = activePlan?.generation_assumptions ?? [];
   const garminBulkPreviewPublishCount = garminBulkPreview
     ? garminBulkPreview.summary.readyCount +
       (includeGarminRetryStatuses
@@ -1843,206 +1367,20 @@ export function TrainingPlanPanel() {
         <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
           <div>
             <h2 className="text-base font-medium text-slate-950">
-              Plan readiness
+              Plan generation reset
             </h2>
-            <dl className="mt-4 grid gap-4 text-sm md:grid-cols-3">
-              <div>
-                <dt className="font-medium text-slate-700">Profile</dt>
-                <dd className="mt-1 text-slate-600">
-                  {profile ? profile.display_name : "Missing"}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-700">Race goal</dt>
-                <dd className="mt-1 text-slate-600">
-                  {raceGoal ? raceGoal.race_name : "Missing"}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-700">Active plan</dt>
-                <dd className="mt-1 text-slate-600">
-                  {activePlan ? activePlan.name : "None selected"}
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          {canShowGenerationControls ? (
-            <div className="w-full space-y-3 md:max-w-sm">
-              <div>
-                <label
-                  className="text-sm font-medium text-slate-700"
-                  htmlFor="new-plan-name"
-                >
-                  New plan name (optional)
-                </label>
-                <input
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-950 outline-none focus:border-slate-500 disabled:cursor-not-allowed disabled:bg-slate-100"
-                  disabled={isBusy}
-                  id="new-plan-name"
-                  maxLength={120}
-                  onChange={(event) => setPlanNameInput(event.target.value)}
-                  placeholder={
-                    raceGoal
-                      ? buildDefaultTrainingPlanName(raceGoal)
-                      : "Race Distance Plan"
-                  }
-                  type="text"
-                  value={planNameInput}
-                />
-              </div>
-
-              <div>
-                <label
-                  className="text-sm font-medium text-slate-700"
-                  htmlFor="new-plan-start-date"
-                >
-                  Plan start date
-                </label>
-                <input
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-950 outline-none focus:border-slate-500 disabled:cursor-not-allowed disabled:bg-slate-100"
-                  disabled={isBusy}
-                  id="new-plan-start-date"
-                  max={latestAllowedPlanStartDate}
-                  min={todayDateText}
-                  onChange={(event) =>
-                    setPlanStartDateInput(event.target.value)
-                  }
-                  type="date"
-                  value={planStartDateInput}
-                />
-                <p className="mt-1 text-xs text-slate-500">
-                  Leave this as today or choose a later start date.
-                </p>
-                {planStartValidationMessage ? (
-                  <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    {planStartValidationMessage}
-                  </p>
-                ) : null}
-              </div>
-
-              <button
-                className={`w-full rounded-md px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:bg-slate-300 ${
-                  activePlan
-                    ? "border border-slate-300 bg-white text-slate-900"
-                    : "bg-slate-950 text-white"
-                }`}
-                disabled={isBusy || !canGeneratePlan}
-                onClick={() => handleGeneratePlan(false)}
-                type="button"
-              >
-                {isGenerating
-                  ? "Generating..."
-                  : activePlan
-                    ? "Generate replacement plan"
-                    : "Generate Plan"}
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-        {!profile ? (
-          <div className="mt-5 rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-            Save a profile before generating a plan.{" "}
-            <Link className="font-medium text-slate-950 underline" href="/profile">
-              Go to Profile
-            </Link>
-          </div>
-        ) : null}
-
-        {profile && !raceGoal ? (
-          <div className="mt-5 rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-            Save an active race goal before generating a plan.{" "}
-            <Link className="font-medium text-slate-950 underline" href="/goal">
-              Go to Goal
-            </Link>
-          </div>
-        ) : null}
-
-        {showReplaceConfirmation && activePlan ? (
-          <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <p>
-              This will save a new paused plan with its planned workouts, then
-              activate it and pause the current active plan.
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+              Setup inputs and active plan generation are temporarily removed.
+              Existing saved plans can still be reviewed, activated, deleted,
+              and exported while the new input model is rebuilt.
             </p>
-            <div className="mt-3 flex flex-wrap gap-3">
-              <button
-                className="rounded-md bg-amber-900 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-amber-300"
-                disabled={isBusy || !canGeneratePlan}
-                onClick={() =>
-                  handleGeneratePlan(
-                    true,
-                    generationHistorySummary?.coverage === "manual"
-                      ? "manual"
-                      : "auto",
-                  )
-                }
-                type="button"
-              >
-                Generate and activate replacement
-              </button>
-              <button
-                className="rounded-md border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-900 disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={isBusy}
-                onClick={() => {
-                  setShowReplaceConfirmation(false);
-                  setMessage("Kept the current active training plan.");
-                }}
-                type="button"
-              >
-                Keep current plan
-              </button>
-            </div>
           </div>
-        ) : null}
+
+          <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+            Active plan: {activePlan ? activePlan.name : "None selected"}
+          </div>
+        </div>
       </section>
-
-      {goalAdjustmentSuggestion ? (
-        <GoalAdjustmentConfirmationCard
-          canGeneratePlan={canGeneratePlan}
-          isBusy={isBusy}
-          onConfirm={() => {
-            const pendingRequest = pendingGoalAdjustmentRequest ?? {
-              replaceActivePlan: Boolean(activePlan),
-              historyMode: generationHistorySummary?.coverage === "manual"
-                ? "manual"
-                : "auto",
-            };
-
-            void handleGeneratePlan(
-              pendingRequest.replaceActivePlan,
-              pendingRequest.historyMode,
-              true,
-              "use_suggested",
-            );
-          }}
-          onKeepRequested={() => {
-            const pendingRequest = pendingGoalAdjustmentRequest ?? {
-              replaceActivePlan: Boolean(activePlan),
-              historyMode: generationHistorySummary?.coverage === "manual"
-                ? "manual"
-                : "auto",
-            };
-
-            void handleGeneratePlan(
-              pendingRequest.replaceActivePlan,
-              pendingRequest.historyMode,
-              false,
-              "keep_requested",
-            );
-          }}
-          suggestion={goalAdjustmentSuggestion}
-        />
-      ) : null}
-
-      {generationHistorySummary ? (
-        <PlanGenerationHistorySummaryCard
-          canGeneratePlan={canGeneratePlan}
-          isBusy={isBusy}
-          onUseManualHistory={() => handleGeneratePlan(false, "manual")}
-          summary={generationHistorySummary}
-        />
-      ) : null}
 
       {activePlan ? <PlanGenerationMetadataCard plan={activePlan} /> : null}
 
@@ -2083,7 +1421,6 @@ export function TrainingPlanPanel() {
                   className="mt-1 flex w-full flex-col gap-2 rounded-md border border-slate-300 bg-white px-4 py-3 text-left text-sm text-slate-950 disabled:cursor-not-allowed disabled:bg-slate-100 md:flex-row md:items-center md:justify-between"
                   disabled={isBusy}
                   onClick={() => {
-                    setShowReplaceConfirmation(false);
                     setIsPlanPickerOpen((currentValue) => !currentValue);
                   }}
                   type="button"

@@ -1,6 +1,5 @@
 import type { SaveStravaActivityInput } from "@/lib/db/stravaActivities";
 import type { SaveLoggedWorkoutInput } from "@/lib/db/workouts";
-import type { LoggedWorkoutCompletionResult } from "@/lib/training/workoutLogging";
 import type {
   LoggedWorkout,
   LoggedWorkoutType,
@@ -8,7 +7,6 @@ import type {
   Profile,
   RaceGoal,
   TrainingPlan,
-  WorkoutEvaluation,
   WorkoutType,
 } from "@/types";
 import type {
@@ -33,23 +31,13 @@ const runWorkoutTypes = new Set<WorkoutType>([
 
 type StravaActivityImportDependencies = {
   isDuplicate: (stravaActivityId: string) => Promise<boolean>;
-  saveLoggedWorkoutWithCompletion: (input: {
-    loggedWorkoutInput: SaveLoggedWorkoutInput;
-    plannedWorkout: PlannedWorkout | null;
-    recentLoggedWorkouts: LoggedWorkout[];
-    recentWorkoutEvaluations: WorkoutEvaluation[];
-  }) => Promise<LoggedWorkoutCompletionResult>;
+  saveLoggedWorkout: (input: SaveLoggedWorkoutInput) => Promise<LoggedWorkout>;
   saveStravaActivity: (input: SaveStravaActivityInput) => Promise<void>;
 };
 
 export type ImportStravaActivitiesInput = {
   userId: string;
   profile: Profile;
-  raceGoal: RaceGoal;
-  plan: TrainingPlan;
-  plannedWorkouts: PlannedWorkout[];
-  loggedWorkouts: LoggedWorkout[];
-  workoutEvaluations: WorkoutEvaluation[];
   activities: StravaSummaryActivity[];
   dependencies: StravaActivityImportDependencies;
 };
@@ -109,33 +97,6 @@ export function getStravaActivityDate(activity: StravaSummaryActivity): string {
 
 function isRunRelatedWorkout(workout: PlannedWorkout): boolean {
   return runWorkoutTypes.has(workout.workout_type);
-}
-
-function buildLoggedWorkoutDateSet(loggedWorkouts: LoggedWorkout[]): Set<string> {
-  return new Set(
-    loggedWorkouts.map((loggedWorkout) => loggedWorkout.workout_date),
-  );
-}
-
-function getSameDayRunPlannedWorkouts(input: {
-  date: string;
-  plannedWorkouts: PlannedWorkout[];
-}): PlannedWorkout[] {
-  return input.plannedWorkouts.filter(
-    (workout) =>
-      workout.workout_date === input.date &&
-      workout.status === "planned" &&
-      isRunRelatedWorkout(workout),
-  );
-}
-
-function hasAlreadyMatchedPlannedWorkout(input: {
-  plannedWorkouts: PlannedWorkout[];
-  loggedPlannedWorkoutIds: Set<string>;
-}): boolean {
-  return input.plannedWorkouts.some((workout) =>
-    input.loggedPlannedWorkoutIds.has(workout.id),
-  );
 }
 
 export function findExactDatePlannedWorkoutMatch(input: {
@@ -253,9 +214,9 @@ function getAuditHeartRates(activity: StravaSummaryActivity): {
 export function buildStravaLoggedWorkoutInput(input: {
   activity: StravaSummaryActivity;
   profile: Profile;
-  raceGoal: RaceGoal;
-  plan: TrainingPlan;
-  plannedWorkout: PlannedWorkout | null;
+  raceGoal?: RaceGoal | null;
+  plan?: TrainingPlan | null;
+  plannedWorkout?: PlannedWorkout | null;
 }): SaveLoggedWorkoutInput {
   const distanceKm = getDistanceKm(input.activity);
   const durationSec = Math.round(input.activity.movingTimeSec ?? 0);
@@ -263,8 +224,8 @@ export function buildStravaLoggedWorkoutInput(input: {
 
   return {
     profile_id: input.profile.id,
-    race_goal_id: input.raceGoal.id,
-    training_plan_id: input.plan.id,
+    race_goal_id: input.raceGoal?.id ?? null,
+    training_plan_id: input.plan?.id ?? null,
     planned_workout_id: input.plannedWorkout?.id ?? null,
     workout_date: getStravaActivityDate(input.activity),
     workout_type: getLoggedWorkoutType(input.activity),
@@ -311,18 +272,6 @@ export function buildStravaActivityAuditInput(input: {
     max_heart_rate: heartRates.maxHeartRate,
     raw_summary_json: input.activity.rawSummary,
   };
-}
-
-function buildLoggedPlannedWorkoutIdSet(
-  loggedWorkouts: LoggedWorkout[],
-): Set<string> {
-  return new Set(
-    loggedWorkouts
-      .map((loggedWorkout) => loggedWorkout.planned_workout_id)
-      .filter((plannedWorkoutId): plannedWorkoutId is string =>
-        Boolean(plannedWorkoutId),
-      ),
-  );
 }
 
 function buildImportedWorkoutSummary(input: {
@@ -383,36 +332,6 @@ function addActivityResult(
   return result;
 }
 
-function addLoggedWorkoutForNextMatch(
-  loggedWorkouts: LoggedWorkout[],
-  loggedWorkout: LoggedWorkout,
-): LoggedWorkout[] {
-  if (loggedWorkouts.some((currentLog) => currentLog.id === loggedWorkout.id)) {
-    return loggedWorkouts;
-  }
-
-  return [...loggedWorkouts, loggedWorkout];
-}
-
-function addWorkoutEvaluationForNextAdjustment(
-  evaluations: WorkoutEvaluation[],
-  evaluation: WorkoutEvaluation | null,
-): WorkoutEvaluation[] {
-  if (!evaluation) {
-    return evaluations;
-  }
-
-  if (
-    evaluations.some(
-      (currentEvaluation) => currentEvaluation.id === evaluation.id,
-    )
-  ) {
-    return evaluations;
-  }
-
-  return [evaluation, ...evaluations];
-}
-
 function finishImportSummary(summary: StravaImportResponse): StravaImportResponse {
   return {
     ...summary,
@@ -426,14 +345,10 @@ function finishImportSummary(summary: StravaImportResponse): StravaImportRespons
   };
 }
 
-export async function importStravaActivitiesForActivePlan(
+export async function importStravaActivities(
   input: ImportStravaActivitiesInput,
 ): Promise<StravaImportResponse> {
   const summary = buildEmptyStravaImportSummary();
-  let loggedWorkouts = input.loggedWorkouts;
-  let workoutEvaluations = input.workoutEvaluations;
-  let loggedPlannedWorkoutIds = buildLoggedPlannedWorkoutIdSet(loggedWorkouts);
-  let loggedWorkoutDates = buildLoggedWorkoutDateSet(loggedWorkouts);
 
   for (const activity of input.activities) {
     let recordedActivityResult = false;
@@ -459,28 +374,6 @@ export async function importStravaActivitiesForActivePlan(
         continue;
       }
 
-      const activityDate = getStravaActivityDate(activity);
-
-      if (activityDate < input.plan.start_date) {
-        summary.skippedBeforePlanStart += 1;
-        addActivityResult(summary, {
-          activity,
-          status: "skipped_before_plan_start",
-          statusMessage: "Skipped: before the active plan starts",
-        });
-        continue;
-      }
-
-      if (activityDate > input.plan.end_date) {
-        summary.skippedAfterPlanEnd += 1;
-        addActivityResult(summary, {
-          activity,
-          status: "skipped_after_plan_end",
-          statusMessage: "Skipped: after the active plan ends",
-        });
-        continue;
-      }
-
       if (await input.dependencies.isDuplicate(activity.id)) {
         summary.skippedDuplicates += 1;
         addActivityResult(summary, {
@@ -491,113 +384,38 @@ export async function importStravaActivitiesForActivePlan(
         continue;
       }
 
-      if (loggedWorkoutDates.has(activityDate)) {
-        summary.skippedAlreadyLogged += 1;
-        addActivityResult(summary, {
-          activity,
-          status: "skipped_already_logged",
-          statusMessage:
-            "Skipped: this active-plan day already has a logged workout",
-        });
-        continue;
-      }
-
-      const sameDayRunPlannedWorkouts = getSameDayRunPlannedWorkouts({
-        date: activityDate,
-        plannedWorkouts: input.plannedWorkouts,
-      });
-
-      if (
-        hasAlreadyMatchedPlannedWorkout({
-          plannedWorkouts: sameDayRunPlannedWorkouts,
-          loggedPlannedWorkoutIds,
-        })
-      ) {
-        summary.skippedAlreadyLogged += 1;
-        addActivityResult(summary, {
-          activity,
-          status: "skipped_already_logged",
-          statusMessage:
-            "Skipped: the planned workout is already matched to another log",
-        });
-        continue;
-      }
-
-      const plannedWorkout =
-        sameDayRunPlannedWorkouts.find(
-          (workout) => !loggedPlannedWorkoutIds.has(workout.id),
-        ) ?? null;
       const loggedWorkoutInput = buildStravaLoggedWorkoutInput({
         activity,
         profile: input.profile,
-        raceGoal: input.raceGoal,
-        plan: input.plan,
-        plannedWorkout,
       });
-      const completionResult =
-        await input.dependencies.saveLoggedWorkoutWithCompletion({
-          loggedWorkoutInput,
-          plannedWorkout,
-          recentLoggedWorkouts: loggedWorkouts,
-          recentWorkoutEvaluations: workoutEvaluations,
-        });
+      const loggedWorkout =
+        await input.dependencies.saveLoggedWorkout(loggedWorkoutInput);
 
       summary.imported += 1;
-      loggedWorkouts = addLoggedWorkoutForNextMatch(
-        loggedWorkouts,
-        completionResult.loggedWorkout,
-      );
-      loggedWorkoutDates = buildLoggedWorkoutDateSet(loggedWorkouts);
-      workoutEvaluations = addWorkoutEvaluationForNextAdjustment(
-        workoutEvaluations,
-        completionResult.workoutEvaluation,
-      );
-
-      if (plannedWorkout) {
-        summary.linkedToPlanned += 1;
-        loggedPlannedWorkoutIds = buildLoggedPlannedWorkoutIdSet(loggedWorkouts);
-      } else {
-        summary.importedUnlinked += 1;
-      }
+      summary.importedUnlinked += 1;
 
       summary.importedWorkouts.push(
         buildImportedWorkoutSummary({
           activity,
           loggedWorkoutInput,
-          plannedWorkout,
+          plannedWorkout: null,
         }),
       );
       addActivityResult(summary, {
         activity,
-        status: plannedWorkout ? "imported_matched" : "imported_unlinked",
-        statusMessage: plannedWorkout
-          ? "Imported: matched to planned workout"
-          : "Imported: no planned workout match",
-        loggedWorkoutId: completionResult.loggedWorkout.id,
-        matchedPlannedWorkoutId: plannedWorkout?.id ?? null,
+        status: "imported_unlinked",
+        statusMessage: "Imported: saved as an unlinked Strava workout log",
+        loggedWorkoutId: loggedWorkout.id,
+        matchedPlannedWorkoutId: null,
       });
       recordedActivityResult = true;
-
-      if (completionResult.scored) {
-        summary.scored += 1;
-      }
-
-      if (completionResult.adjusted) {
-        summary.adjusted += 1;
-      }
-
-      if (completionResult.followupError) {
-        summary.errors.push(
-          `${activity.id}: ${completionResult.followupError}`,
-        );
-      }
 
       await input.dependencies.saveStravaActivity(
         buildStravaActivityAuditInput({
           userId: input.userId,
           activity,
-          loggedWorkout: completionResult.loggedWorkout,
-          plannedWorkout,
+          loggedWorkout,
+          plannedWorkout: null,
         }),
       );
     } catch (error) {
@@ -621,10 +439,10 @@ export async function importStravaActivitiesForActivePlan(
   return finishImportSummary(summary);
 }
 
-export async function importSingleStravaActivityForActivePlan(
+export async function importSingleStravaActivity(
   input: ImportSingleStravaActivityInput,
 ): Promise<StravaSingleActivityImportResponse> {
-  const summary = await importStravaActivitiesForActivePlan({
+  const summary = await importStravaActivities({
     ...input,
     activities: [input.activity],
   });
@@ -639,3 +457,6 @@ export async function importSingleStravaActivityForActivePlan(
     activityResult,
   };
 }
+
+export const importStravaActivitiesForActivePlan = importStravaActivities;
+export const importSingleStravaActivityForActivePlan = importSingleStravaActivity;

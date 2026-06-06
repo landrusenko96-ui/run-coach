@@ -27,7 +27,19 @@ export type TrainingAggressiveness =
 
 export type RunningDaysPerWeek = 2 | 3 | 4 | 5 | 6;
 
+export type DesiredRunsPerWeek = 3 | 4 | 5 | 6;
+
 export type RaceDistance = "half_marathon" | "marathon";
+
+export type RaceResultDistance =
+  | "5k"
+  | "10k"
+  | "half_marathon"
+  | "marathon";
+
+export type RaceResultSource = "manual" | "strava";
+
+export type GoalMode = "finish" | "target_time";
 
 export type TargetPriority = "finish" | "personal_best" | "aggressive";
 
@@ -36,6 +48,13 @@ export type RacePriority = "A" | "B" | "casual";
 export type GoalFlexibility = "fixed" | "flexible" | "finish_only";
 
 export type TypicalSurface = "road" | "trail" | "track" | "treadmill" | "mixed";
+
+export type TypicalTrainingSurface =
+  | "road"
+  | "trail"
+  | "treadmill"
+  | "mixed"
+  | "unknown";
 
 export type TypicalElevationProfile =
   | "flat"
@@ -50,6 +69,8 @@ export type RaceCourseProfile =
   | "hilly"
   | "mountainous"
   | "unknown";
+
+export type RaceSurface = "road" | "trail" | "mixed" | "unknown";
 
 export type PhysiologyZoneSource = "manual" | "garmin" | "lab" | "other";
 
@@ -520,6 +541,38 @@ export type Profile = {
   user_id: string;
   username: string;
   display_name: string;
+  available_running_days: TrainingDay[];
+  desired_runs_per_week: DesiredRunsPerWeek | null;
+  preferred_long_run_day: TrainingDay | null;
+  max_weekday_session_duration_minutes: number | null;
+  max_weekend_session_duration_minutes: number | null;
+  strength_training_available: boolean;
+  cross_training_available: boolean;
+  flat_route_available: boolean;
+  hills_available: boolean;
+  track_available: boolean;
+  treadmill_available: boolean;
+  typical_training_surface: TypicalTrainingSurface;
+  max_heart_rate: number | null;
+  resting_heart_rate: number | null;
+  lactate_threshold_heart_rate: number | null;
+  threshold_pace_sec_per_km: number | null;
+  vo2max: number | null;
+  hr_zone_1_min: number | null;
+  hr_zone_1_max: number | null;
+  hr_zone_2_min: number | null;
+  hr_zone_2_max: number | null;
+  hr_zone_3_min: number | null;
+  hr_zone_3_max: number | null;
+  hr_zone_4_min: number | null;
+  hr_zone_4_max: number | null;
+  hr_zone_5_min: number | null;
+  hr_zone_5_max: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RunnerProfile = Profile & {
   birth_year: number | null;
   sex: Sex | null;
   height_cm: number | null;
@@ -548,15 +601,11 @@ export type Profile = {
   preferred_long_run_day: TrainingDay | null;
   terrain_available: TerrainAvailable[];
   training_aggressiveness: TrainingAggressiveness;
-  injury_notes: string | null;
   maximum_weekday_session_duration_min: number | null;
   maximum_weekend_session_duration_min: number | null;
   running_experience_level: ExperienceLevel | null;
-  previous_half_marathon_history: string | null;
-  previous_marathon_history: string | null;
   current_pain_or_injury: boolean;
   serious_recent_injury: boolean;
-  injury_risk_notes: string | null;
   preferred_rest_day: TrainingDay | null;
   preferred_workout_days: TrainingDay[];
   cross_training_available: boolean;
@@ -565,25 +614,37 @@ export type Profile = {
   typical_elevation_profile: TypicalElevationProfile | null;
   manual_six_week_history: RecentTrainingWeekInput[] | null;
   manual_six_week_history_updated_at: string | null;
-  created_at: string;
-  updated_at: string;
 };
 
 export type RaceGoal = {
   id: string;
   user_id: string;
   profile_id: string;
-  race_name: string;
   race_date: string;
   distance: RaceDistance;
+  goal_mode: GoalMode;
   target_finish_time_sec: number | null;
-  target_priority: TargetPriority;
-  race_priority: RacePriority;
-  goal_flexibility: GoalFlexibility;
-  race_course_profile: RaceCourseProfile | null;
-  course_elevation_notes: string | null;
-  expected_weather_notes: string | null;
+  race_course_profile: RaceCourseProfile;
+  race_surface: RaceSurface;
   is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  race_name?: string;
+  target_priority?: TargetPriority;
+  race_priority?: RacePriority;
+  goal_flexibility?: GoalFlexibility;
+  course_elevation_notes?: string | null;
+  expected_weather_notes?: string | null;
+};
+
+export type RaceResult = {
+  id: string;
+  user_id: string;
+  profile_id: string;
+  distance: RaceResultDistance;
+  finish_time_seconds: number;
+  race_date: string;
+  source: RaceResultSource;
   created_at: string;
   updated_at: string;
 };
@@ -635,8 +696,6 @@ export type WorkoutExport = {
   updated_at: string;
 };
 
-export type RunnerProfile = Profile;
-
 export type TrainingPlan = {
   id: string;
   user_id: string;
@@ -672,7 +731,7 @@ export type GeneratedTrainingPlanMetadata = Omit<
   generated_by: PlanGeneratorVersion;
 };
 
-export type PlanGeneratorVersion = "rule_based_v1";
+export type PlanGeneratorVersion = "rule_based_v1" | "rule_based_v2_skeleton";
 
 export type PlanGenerationFeasibilityRating =
   | "finish_only"
@@ -955,7 +1014,9 @@ export type PlanAdjustment = {
 };
 
 export type PlanAdjustmentInput = {
-  profile: Profile;
+  profile: Profile & {
+    easy_pace_sec_per_km?: number | null;
+  };
   raceGoal: RaceGoal;
   trainingPlan: TrainingPlan;
   loggedWorkout: LoggedWorkout;
