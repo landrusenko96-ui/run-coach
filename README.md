@@ -51,8 +51,10 @@ For production deployment setup and production smoke tests, use
 - A header sign-out button signs out the current browser session and returns to `/login`.
 - User-owned Supabase tables are protected with `user_id` ownership and RLS policies from Milestone 9.5.
 - Profile now saves Block 2 schedule/availability, Block 3 training-environment, Block 4 optional physiology, and Block 5 historical race result fields against a hidden user-owned profile anchor. The Goal page saves the Block 1 race-goal fields.
+- Profile also includes Strava History and Plan Input Audit sections. Strava History can refresh raw 56-day run history and calculate training-load/performance snapshots. Plan Input Audit combines Blocks 1-8 into readiness, blockers, warnings, missing data, and a generator-input preview.
 - Active plan generation is temporarily disabled. The v2 skeleton and retired v1 generator remain in the repo as reference code.
 - The detailed generator architecture and rule reference is in [`docs/PLAN_GENERATOR_LOGIC.md`](docs/PLAN_GENERATOR_LOGIC.md).
+- The current manual/Strava/calculated input reference is in [`docs/PLAN_INPUTS_REFERENCE.md`](docs/PLAN_INPUTS_REFERENCE.md).
 - Manual workout logging saves completed workouts and generates rule-based workout scores.
 - Plan adjustment logic can update future planned workouts with an audit record.
 - Dashboard acts as a weekly command center with today's workout, the next workout, this-week status, export health, attention items, recent logs, recent scores, and plan-change summaries.
@@ -331,15 +333,17 @@ Common fixes:
 
 ## Next planned milestone
 
-The initial plan generator is complete enough to treat as the app's current
-source of truth. The next safe training milestone is to teach adaptive
-adjustment logic about the richer generated prescriptions and metadata before
-adding broad new features:
+Milestone 14 finalized the revised input model. Active plan generation remains
+disabled while the real v2 coaching algorithm is designed and implemented. The
+next safe training milestone is to build the deterministic v2 generator using
+the saved manual inputs, Strava load/performance snapshots, historical results,
+and Plan Input Audit preview:
 
 - keep training logic deterministic and rule-based;
-- keep tightening the dashboard and active-plan reliability work as needed;
-- update adjustment logic gradually so it understands workout intent, weekly
-  caps, terrain load, and generated metadata;
+- consume only the revised structured inputs documented in
+  `docs/PLAN_INPUTS_REFERENCE.md`;
+- preserve existing plan/workout/export/manual logging contracts;
+- keep the disabled generation route disabled until v2 behavior is ready;
 - keep Intervals.icu as the primary workout export path;
 - treat the direct Garmin local bridge as experimental even though pace-target publishing has been manually verified;
 - keep Garmin cleanup explicit and user-confirmed; do not add silent automatic Garmin deletion/update.
