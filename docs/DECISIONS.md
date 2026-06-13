@@ -1,5 +1,33 @@
 # Decisions
 
+Newest entries describe the current product direction. Older dated entries are
+kept as historical records and may describe behavior that was later superseded.
+
+## 2026-06-06 — Finalize Milestone 14 Revised Inputs Before v2 Generation
+
+Decision:
+Treat Milestone 14 as the revised plan-input baseline. Keep active plan
+generation disabled, keep the v2 skeleton in the repo, and keep the retired v1
+generator under the legacy path for reference/regression tests.
+
+Reason:
+The previous generator and input model became too complex and too conservative.
+The app now needs a clean, structured, auditable input surface before the real
+v2 coaching algorithm is implemented.
+
+Status:
+The app collects structured race-goal, schedule, training-environment, optional
+physiology, and historical race-result inputs. Profile also includes Strava
+History and Plan Input Audit sections. Strava raw-history refresh stores the
+last 56 days of Run/TrailRun activity data and calculates training-load and
+performance snapshots.
+
+Implementation rule:
+Do not re-enable plan generation until the real v2 algorithm consumes the
+revised inputs intentionally. Avoid restoring open-ended profile/race notes or
+old v1 setup fields unless a later decision gives each field a deterministic
+plan-generation use.
+
 ## 2026-06-02 — Reset Setup Inputs Before Rebuilding Plan Generation
 
 Decision:

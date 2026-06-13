@@ -417,7 +417,7 @@ npm run dev
 11. If testing Direct Garmin locally, start the Python bridge and confirm
     Settings shows the bridge status without exposing the bridge key.
 12. If Strava env vars are configured, connect Strava and run manual import for
-    the latest 7 days.
+    the last 56 days.
 13. For local webhook testing, use a public callback URL or tunnel only if you
     intentionally configured one. Confirm a webhook event can be stored and
     processed, or rely on the automated webhook tests if local public callback
@@ -445,17 +445,19 @@ Run these after a Vercel production deploy:
     private hosted bridge is configured. It must not expose the bridge key,
     Cloudflare Access values, token paths, or filesystem paths.
 11. Connect Strava.
-12. Run manual Strava import for the latest 7 days.
-13. Create/check the Strava webhook subscription from Settings.
-14. Create a small new Strava test activity, then confirm webhook status shows
+12. Run manual Strava import for the last 56 days.
+13. Open Profile and refresh Strava History for the last 8 weeks if the
+    Strava-history section is enabled in the deployed build.
+14. Create/check the Strava webhook subscription from Settings.
+15. Create a small new Strava test activity, then confirm webhook status shows
     a recent stored event. Editing an old activity is useful only for checking
     ignored `activity/update` events; it should not import a workout.
-15. Confirm automatic webhook processing imported, skipped, or safely ignored
+16. Confirm automatic webhook processing imported, skipped, or safely ignored
     the new-activity event.
-16. Use Process pending webhook events as the manual fallback if any event is
+17. Use Process pending webhook events as the manual fallback if any event is
     pending or failed.
-17. Check `/api/supabase-test` while signed in.
-18. Check Vercel logs only for high-level errors. Do not paste secrets, request
+18. Check `/api/supabase-test` while signed in.
+19. Check Vercel logs only for high-level errors. Do not paste secrets, request
     headers, provider tokens, Garmin credentials, or full provider responses
     into issues or docs.
 

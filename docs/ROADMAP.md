@@ -37,29 +37,32 @@ User profile -> Race goal -> Plan generation -> Intervals.icu workout publishing
 
 Everything else is secondary until this loop works reliably.
 
-### Current implementation snapshot - May 2026
+### Current implementation snapshot - June 2026
 
-The private MVP core loop is now working in production. The hosted Direct
-Garmin bridge deployment is complete as infrastructure-only work; no app UI,
-plan generation, or core product functionality changed for that deployment.
-The initial plan generator has since been rebuilt through Milestones 12B-12L
-and is treated as complete for the current product state.
+The private MVP has auth, saved plans, workout logging/scoring, dashboard,
+exports, Strava connection/import/webhooks, and the private Garmin bridge. The
+plan-input model was reset and rebuilt in Milestone 14. Active plan generation
+is intentionally disabled while the real v2 generator is designed.
 
 Currently built:
 
 - Supabase email OTP auth with user-owned RLS policies from Milestone 9.5.
 - Trusted first-time users can create accounts through OTP login.
-- Profile, race goal, plan generation, manual workout logging, workout scoring,
-  adaptive plan adjustment, dashboard readiness/status, and plan deletion.
-- Spec-compatible rule-based initial plan generation using six-week history,
-  Strava detail/stream evidence when available, feasibility checks, persisted
-  metadata, variable-driven workout subtypes, intensity/load-risk enforcement,
-  terrain/course specificity, and a conformance regression harness.
+- Revised race-goal, schedule, training-environment, optional physiology, and
+  historical race-result inputs.
+- Plan Input Audit for readiness, blockers, warnings, missing data, and a
+  future-generator preview.
+- Retired v1 generator preserved as legacy reference tests and a v2 skeleton
+  kept in the repo, but active plan creation is disabled.
+- Manual workout logging, workout scoring, adaptive plan adjustment, dashboard
+  readiness/status, and plan deletion remain available for existing plans.
 - Intervals.icu planned-workout export as the primary supported public-style
   export path and fallback.
 - Private hosted Direct Garmin bridge as a secondary path for workouts that
   need reliable Garmin pace targets.
-- Manual Strava import as a fallback.
+- Manual Strava import of the last 56 days as unlinked logged workouts.
+- Profile-page Strava History refresh for raw 56-day Run/TrailRun history,
+  training-load snapshots, and performance snapshots.
 - Strava webhook intake, storage, automatic inline processing, and manual
   pending-event processing fallback.
 - Production deployment documentation and smoke-test checklists for Vercel,
@@ -87,9 +90,9 @@ Current non-goals:
 | Feature | Feasible now? | Notes |
 |---|---:|---|
 | User login with username/password | Yes | Use Supabase Auth or custom auth. Supabase is recommended. |
-| User profile/questionnaire | Yes | Straightforward database forms. |
-| Marathon/half-marathon goal setup | Yes | Start with manual event input. Add race database later. |
-| Plan generation | Yes | Current rule-based generator is spec-compatible enough for the product state and remains deterministic. |
+| User profile/questionnaire | Yes | Revised structured schedule, environment, physiology, historical-result, and Strava history sections are built. |
+| Marathon/half-marathon goal setup | Yes | Revised manual race-goal form is built with no open-ended notes. |
+| Plan generation | Paused | Active generation is disabled while the real v2 algorithm is rebuilt from the revised inputs. |
 | Calibration workout | Legacy support only | The old calibration workout type still exists for scoring/export compatibility, but new initial plans no longer force a calibration run first. |
 | Workout calendar/list | Yes | Store generated workouts in database. |
 | Intervals.icu planned-workout publishing | Yes | Use Intervals.icu as the first device-sync bridge to Garmin Connect and the Forerunner 265. |
@@ -302,12 +305,12 @@ shoe rotation
 
 ```text
 Build the Profile page.
-Create a multi-section form for runner profile data.
-Fields should be optional unless essential.
-Add validation with Zod.
+Create a small multi-section form for structured runner inputs only.
+Avoid open-ended notes unless a later decision gives the field a deterministic
+plan-generation use.
 Store profile data in Supabase.
-Include terrain availability options: flat, hills, track, treadmill, trails, downhill.
-Include training preferences: relaxed, moderate, aggressive, very aggressive.
+Include schedule, training environment, optional physiology, historical race
+results, Strava History, and Plan Input Audit sections.
 ```
 
 **Checkpoint:**
@@ -325,13 +328,12 @@ Include training preferences: relaxed, moderate, aggressive, very aggressive.
 **Fields:**
 
 ```text
-race name
 race date
 distance: marathon or half-marathon
-target finish time
-target priority: finish / PR / aggressive goal
-course elevation estimate
-expected temperature optional
+goal mode: finish or target time
+target finish time only when goal mode is target time
+course profile: flat, rolling, hilly, unknown
+race surface: road, trail, mixed, unknown
 ```
 
 **Codex prompt:**
@@ -340,7 +342,10 @@ expected temperature optional
 Build the Race Goal page.
 Allow the user to create one active race goal.
 Support marathon and half marathon only.
-Fields: race name, race date, distance, target finish time, target priority, course elevation notes, expected weather notes.
+Fields: race date, distance, goal mode, optional target finish time, course
+profile, race surface.
+Do not collect race name, target priority, course notes, or weather notes in
+the revised input model.
 Show weeks remaining until race.
 Store in Supabase.
 ```
@@ -445,13 +450,12 @@ Add unit tests for plan generation and workout document generation.
 
 **Current status:**
 
-The initial plan generator has been upgraded beyond this original v1 roadmap.
-It now uses the server-side generation route, six-week app/Strava/manual
-history, a dedicated evidence analyzer, goal-feasibility confirmation,
-persisted generator metadata, a variable-driven workout library, intensity and
-hill-load risk enforcement, terrain/course specificity, and the
-`tests/planGeneratorConformance.test.mjs` regression matrix. See
-`docs/PLAN_GENERATOR_LOGIC.md` for the current full architecture.
+The original v1 generator was retired after becoming too complex and too
+conservative. Active plan generation is disabled while the real v2 generator is
+rebuilt from the revised structured inputs. The v2 skeleton and legacy v1
+reference tests remain in the repo. See `docs/PLAN_GENERATOR_LOGIC.md` for the
+current generator contract and `docs/PLAN_INPUTS_REFERENCE.md` for the input
+model.
 
 ---
 
@@ -460,9 +464,9 @@ hill-load risk enforcement, terrain/course specificity, and the
 **Status: legacy/postponed**
 
 Calibration was part of the original roadmap, but new initial plans no longer
-force the first workout to be a calibration run. The generator now uses
-six-week history, saved threshold pace, easy pace, Strava evidence, and
-feasibility confidence instead.
+force the first workout to be a calibration run. Active plan generation is
+currently disabled; future v2 calibration work should be explicitly designed
+against the revised input model rather than restored from v1.
 
 The `calibration` workout type and export/scoring support remain in the code so
 older data and tests stay compatible. A future calibration feature can be
